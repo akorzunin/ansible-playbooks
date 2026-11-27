@@ -68,6 +68,25 @@ class ReusableTests(unittest.TestCase):
         self.assertLess(names.index('Validate the combined router before replacing the existing configuration'),
                         names.index('Activate the validated combined HTTPS routing'))
 
+    def test_router_validation_mounts_imported_site_snippets(self):
+        tasks = yaml.safe_load((ROLE / 'tasks/shared-https.yaml').read_text())
+        validate = next(task for task in tasks if task['name'].startswith('Validate the combined router'))
+        argv = validate['ansible.builtin.command']['argv']
+        self.assertIn('--volume=/srv/deploy/caddy/config:/etc/caddy:ro', argv)
+        self.assertIn('--config=/etc/caddy/Caddyfile.vpn-candidate', argv)
+
+    def test_dyn1_redeploy_keeps_shared_application_https(self):
+        root = ROLE.parents[1]
+        settings = yaml.safe_load((root / 'node/dyn1/vpn.yaml').read_text())
+        self.assertTrue(settings['vpn_node_shared_https'])
+        self.assertIn('node/dyn1/caddy/Caddyfile', settings['vpn_node_caddyfile'])
+        sites = (root / 'node/dyn1/caddy/Caddyfile').read_text()
+        self.assertIn('import /etc/caddy/sites/*.caddy', sites)
+        deployment = yaml.safe_load((root / 'infra/cherry-vpn/deploy.yaml').read_text())[1]
+        includes = [task['ansible.builtin.include_vars']['file'] for task in deployment['pre_tasks']
+                    if 'ansible.builtin.include_vars' in task]
+        self.assertTrue(any('node/{{ dyn_name }}/vpn.yaml' in path for path in includes))
+
     def test_ge2_cloudflare_sni_routes_to_reality_without_changing_backend(self):
         environment = Environment(loader=FileSystemLoader(ROLE / 'templates'), undefined=StrictUndefined)
         environment.filters['to_nice_json'] = json.dumps

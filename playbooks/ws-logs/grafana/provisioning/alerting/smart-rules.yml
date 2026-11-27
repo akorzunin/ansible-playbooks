@@ -1,0 +1,98 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: Workstation SMART
+    folder: Monitoring
+    interval: 1m
+    rules:
+      - uid: monitoring-workstation-smart-health
+        title: Workstation SSD SMART warning
+        condition: B
+        for: 2m
+        # The separate freshness alert reports missing collector data.
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+          managed_by: ansible
+          node: workstation
+        annotations:
+          summary: 'Workstation {{ $labels.disk }} SSD: {{ $labels.check }}'
+          description: >-
+            SMART reported a health or self-test failure, media errors, new ATA/link
+            errors, or a reported endurance value of at least 100%. Endurance is
+            firmware-reported, not a prediction of failure. Check the drive and verify backups.
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: monitoring-prometheus
+            model:
+              refId: A
+              datasource: {type: prometheus, uid: monitoring-prometheus}
+              expr: >-
+                max by (disk, check) (
+                  (workstation_smart{node="workstation",check=~"health_failed|self_test_failed|reallocated|pending|uncorrectable|offline_uncorrectable"}
+                  > bool 0)
+                  or (workstation_smart{node="workstation",check="endurance_used_percent"} >= bool 100)
+                  or (delta(workstation_smart{node="workstation",check=~"ata_error_count|crc_error_count"}[24h]) > bool 0)
+                )
+              instant: true
+              range: false
+          - refId: B
+            relativeTimeRange: {from: 0, to: 0}
+            datasourceUid: __expr__
+            model:
+              refId: B
+              datasource: {type: __expr__, uid: __expr__}
+              type: threshold
+              expression: A
+              conditions:
+                - type: query
+                  query: {params: [B]}
+                  reducer: {type: last, params: []}
+                  evaluator: {type: gt, params: [0]}
+                  operator: {type: and}
+
+      - uid: monitoring-workstation-smart-stale
+        title: Workstation SSD SMART data missing or stale
+        condition: B
+        for: 2m
+        noDataState: NoData
+        execErrState: Error
+        labels:
+          severity: warning
+          managed_by: ansible
+          node: workstation
+        annotations:
+          summary: 'No fresh SMART data for workstation {{ $labels.disk }} SSD'
+          description: >-
+            Telegraf has no recent sample for this disk. Check the disk and
+            journalctl -u workstation-smart.service on the workstation.
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: monitoring-prometheus
+            model:
+              refId: A
+              datasource: {type: prometheus, uid: monitoring-prometheus}
+              expr: >-
+                (time() - max by (disk) (workstation_smart_collected_timestamp_seconds{node="workstation"}) > bool 900)
+                or on (disk) label_replace(vector(1), "disk", "root", "__name__", ".*")
+                or on (disk) label_replace(vector(1), "disk", "storage", "__name__", ".*")
+              instant: true
+              range: false
+          - refId: B
+            relativeTimeRange: {from: 0, to: 0}
+            datasourceUid: __expr__
+            model:
+              refId: B
+              datasource: {type: __expr__, uid: __expr__}
+              type: threshold
+              expression: A
+              conditions:
+                - type: query
+                  query: {params: [B]}
+                  reducer: {type: last, params: []}
+                  evaluator: {type: gt, params: [0]}
+                  operator: {type: and}

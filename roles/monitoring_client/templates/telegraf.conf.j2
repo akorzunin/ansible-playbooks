@@ -34,6 +34,13 @@
 [[inputs.diskio]]
   skip_serial_number = true
 
+{% if monitoring_workstation_smart | default(false) | bool %}
+# The root timer reads the disks on the host. Telegraf only reads the text file.
+[[inputs.file]]
+  files = ["/hostfs/var/lib/workstation-smart/metrics.line"]
+  data_format = "influx"
+{% endif %}
+
 {% if not (monitoring_client_native | default(false) | bool) %}
 [[inputs.docker]]
   endpoint = "unix:///var/run/docker.sock"

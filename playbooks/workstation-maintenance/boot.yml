@@ -1,0 +1,93 @@
+---
+- name: Keep workstation SSH reachable without the data SSD or ZeroTier
+  hosts: local_workstation
+  become: true
+  gather_facts: false
+  vars:
+    ansible_ssh_host_key_checking: true
+  tasks:
+    - name: Read the active storage mount
+      ansible.builtin.command: findmnt --mountpoint /mnt/storage --noheadings --output UUID,FSTYPE
+      register: workstation_storage_live
+      changed_when: false
+      check_mode: false
+
+    - name: Read the configured storage mount
+      ansible.builtin.command: findmnt --fstab --mountpoint /mnt/storage --noheadings --output SOURCE,FSTYPE,OPTIONS
+      register: workstation_storage_fstab
+      changed_when: false
+      check_mode: false
+
+    - name: Require the expected Btrfs mount before touching fstab
+      ansible.builtin.assert:
+        that:
+          - workstation_storage_live.stdout.split() | length == 2
+          - workstation_storage_fstab.stdout.split() | length == 3
+          - workstation_storage_live.stdout.split()[1] == 'btrfs'
+          - workstation_storage_fstab.stdout.split()[1] == 'btrfs'
+          - workstation_storage_fstab.stdout.split()[0] == 'UUID=' ~ workstation_storage_live.stdout.split()[0]
+          - >-
+            workstation_storage_fstab.stdout.split()[2] in
+            ['defaults', 'defaults,nofail,x-systemd.device-timeout=15s,x-systemd.mount-timeout=30s']
+
+    - name: Prepare Docker unit drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/docker.service.d
+        state: directory
+        mode: "0755"
+
+    - name: Require the data mount for Docker (but not SSH)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/docker.service.d/storage.conf
+        content: |
+          [Unit]
+          BindsTo=mnt-storage.mount
+          After=mnt-storage.mount
+          ConditionPathIsMountPoint=/mnt/storage
+        mode: "0644"
+      register: workstation_docker_storage
+
+    - name: Make the storage mount optional for host boot
+      ansible.builtin.replace:
+        path: /etc/fstab
+        regexp: '^(UUID=\S+[ \t]+/mnt/storage[ \t]+btrfs[ \t]+)defaults([ \t]+0[ \t]+2[ \t]*)$'
+        replace: '\g<1>defaults,nofail,x-systemd.device-timeout=15s,x-systemd.mount-timeout=30s\g<2>'
+        validate: 'findmnt --verify --tab-file %s'
+        backup: true
+      register: workstation_optional_storage
+
+    - name: Reload mount and Docker dependencies without restarting services
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: workstation_docker_storage.changed or workstation_optional_storage.changed
+
+    - name: Read generated systemd dependencies
+      ansible.builtin.command:
+        argv: [systemctl, show, --value, --property, "{{ item.property }}", "{{ item.unit }}"]
+      loop:
+        - {unit: local-fs.target, property: Requires}
+        - {unit: local-fs.target, property: Wants}
+        - {unit: docker.service, property: BindsTo}
+      register: workstation_storage_dependencies
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Confirm the data mount is optional for host boot and mandatory for Docker
+      ansible.builtin.assert:
+        that:
+          - "'mnt-storage.mount' not in workstation_storage_dependencies.results[0].stdout.split()"
+          - "'mnt-storage.mount' in workstation_storage_dependencies.results[1].stdout.split()"
+          - "'mnt-storage.mount' in workstation_storage_dependencies.results[2].stdout.split()"
+      when: not ansible_check_mode
+
+    - name: Check whether ZeroTier is still installed
+      ansible.builtin.stat:
+        path: /lib/systemd/system/zerotier-one.service
+      register: workstation_zerotier_unit
+
+    - name: Stop and disable unused ZeroTier while preserving rollback state
+      ansible.builtin.systemd_service:
+        name: zerotier-one.service
+        state: stopped
+        enabled: false
+      when: workstation_zerotier_unit.stat.exists

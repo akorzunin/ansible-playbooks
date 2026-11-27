@@ -44,7 +44,7 @@ class CherryAccessTests(unittest.TestCase):
         plays = yaml.safe_load((PROJECT / "deploy.yaml").read_text())
         self.assertEqual("bootstrap.yaml", plays[0]["ansible.builtin.import_playbook"])
         self.assertEqual(plays[1]["hosts"], "vpn_test_admin")
-        task = plays[1]["pre_tasks"][0]
+        task = next(task for task in plays[1]["pre_tasks"] if 'ansible.builtin.blockinfile' in task)
         self.assertEqual(task["delegate_to"], "localhost")
         self.assertFalse(task["become"])
         with tempfile.TemporaryDirectory() as directory:

@@ -6,6 +6,7 @@
   vars:
     remote_install_path: "{{ ansible_facts.env.HOME }}/deploy/ws-logs"
     monitoring_replace_ui: false
+    monitoring_workstation_smart: true
     monitoring_telegram_bot_token: "{{ MONITORING_TELEGRAM_BOT_TOKEN | default('') }}"
     monitoring_telegram_chat_id: "{{ MONITORING_TELEGRAM_CHAT_ID | default('') }}"
     monitoring_grafana_admin_user: "{{ MONITORING_GRAFANA_ADMIN_USER | default('') }}"
@@ -119,6 +120,49 @@
         state: directory
         mode: "0700"
 
+    - name: Install the workstation SMART collector
+      become: true
+      ansible.builtin.copy:
+        src: files/workstation-smart.py
+        dest: /usr/local/sbin/workstation-smart
+        owner: root
+        group: root
+        mode: "0755"
+      register: monitoring_smart_collector
+      tags: [smart]
+
+    - name: Install workstation SMART units
+      become: true
+      ansible.builtin.copy:
+        src: "files/{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [workstation-smart.service, workstation-smart.timer]
+      register: monitoring_smart_units
+      tags: [smart]
+
+    - name: Enable periodic host SMART sampling
+      become: true
+      ansible.builtin.systemd_service:
+        name: workstation-smart.timer
+        enabled: true
+        state: "{{ 'restarted' if monitoring_smart_units.changed else 'started' }}"
+        daemon_reload: "{{ monitoring_smart_units.changed }}"
+      when: not ansible_check_mode
+      tags: [smart]
+
+    - name: Seed recent SMART measurements before enabling alerts
+      become: true
+      ansible.builtin.systemd_service:
+        name: workstation-smart.service
+        state: started
+      when:
+        - not ansible_check_mode
+        - monitoring_smart_collector.changed or monitoring_smart_units.changed
+      tags: [smart]
+
     - name: Copy stack and public provisioning files
       ansible.builtin.copy:
         src: "{{ playbook_dir }}/{{ item }}"
@@ -134,12 +178,21 @@
         - grafana/provisioning/alerting/policies.yml
       register: monitoring_public_config
 
+    - name: Install the workstation SMART alert rules
+      ansible.builtin.copy:
+        src: grafana/provisioning/alerting/smart-rules.yml
+        dest: "{{ remote_install_path }}/grafana/provisioning/alerting/smart-rules.yml"
+        mode: "0644"
+      register: monitoring_smart_rules
+      tags: [smart]
+
     - name: Render workstation Telegraf configuration
       ansible.builtin.template:
         src: ../../roles/monitoring_client/templates/telegraf.conf.j2
         dest: "{{ remote_install_path }}/telegraf.conf"
         mode: "0644"
       register: monitoring_telegraf_config
+      tags: [smart]
 
     - name: Render Grafana environment from shared credentials
       ansible.builtin.template:
@@ -218,7 +271,18 @@
         monitoring_public_config.changed or monitoring_environment.changed or
         monitoring_prometheus_config.changed or monitoring_contact_point.changed or
         monitoring_dashboards.changed or monitoring_removed_dashboards.changed or
-        monitoring_telegraf_config.changed
+        monitoring_telegraf_config.changed or monitoring_smart_rules.changed
+
+    - name: Reload just the SMART consumers when deploying SMART only
+      community.docker.docker_compose_v2:
+        project_src: "{{ remote_install_path }}"
+        state: restarted
+        services: >-
+          {{ (['grafana'] if monitoring_smart_rules.changed else [])
+             + (['telegraf'] if monitoring_telegraf_config.changed else []) }}
+        dependencies: false
+      when: monitoring_telegraf_config.changed or monitoring_smart_rules.changed
+      tags: [never, smart]
 
     - name: Wait for Grafana database readiness
       ansible.builtin.uri:
@@ -229,6 +293,7 @@
       retries: 12
       delay: 5
       when: not ansible_check_mode
+      tags: [smart]
 
     # Leave the old containers running if any replacement metric family is missing.
     - name: Wait for Telegraf host and container metrics in Prometheus
@@ -251,6 +316,23 @@
       retries: 12
       delay: 10
       when: not ansible_check_mode
+
+    - name: Wait for fresh measurements from both workstation SSDs
+      vars:
+        monitoring_smart_query: >-
+          (max by (disk) (workstation_smart_collected_timestamp_seconds{node="workstation"}) > (time() - 900))
+          and on (disk) workstation_smart{node="workstation",check="health_failed"}
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:9090/api/v1/query?query={{ monitoring_smart_query | urlencode }}"
+        use_proxy: false
+      register: monitoring_smart_metrics
+      until: >-
+        monitoring_smart_metrics.status == 200 and
+        monitoring_smart_metrics.json.data.result | map(attribute='metric.disk') | sort == ['root', 'storage']
+      retries: 8
+      delay: 10
+      when: not ansible_check_mode
+      tags: [smart]
 
     - name: Inspect legacy workstation exporters before retiring them
       community.docker.docker_container_info:

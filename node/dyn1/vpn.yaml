@@ -1,0 +1,5 @@
+---
+# Persistent shared HTTPS mode: DWMan owns /etc/caddy/sites/dwman-test.caddy.
+# Retain this mode on future dyn1 VPN deploy/provision runs.
+vpn_node_shared_https: true
+vpn_node_caddyfile: "{{ playbook_dir }}/../../node/dyn1/caddy/Caddyfile"

@@ -58,6 +58,27 @@ source changes. Prefer a stable VPN
 source for host-only access. No firewall rules are modified. The workstation
 agent has no published host port; its endpoint stays inside the Compose network.
 
+## Workstation SSD health
+
+The full monitoring deploy includes SMART. To add or update only SMART on an
+existing stack, run `playbooks/ws-logs/deploy.yml --tags smart` with the usual
+inventory and Vault arguments. It keeps the existing notification credentials
+and restarts only Telegraf and Grafana if needed.
+
+`workstation-smart.timer` reads both SSDs with the workstation's existing
+`smartctl` every five minutes. Telegraf reads the atomically replaced host file
+through its existing read-only bind mount. No new exporter, container device
+access, or published port is needed. Grafana uses the existing Telegram route
+for health/self-test failures, media errors, growing ATA/CRC errors, high
+reported endurance use, or missing/stale samples. If the whole workstation
+(or Docker) is down, this Grafana is down too; monitor that from another host.
+
+Troubleshoot with `journalctl -u workstation-smart.service` and the Prometheus
+metrics `workstation_smart` and `workstation_smart_collected_timestamp_seconds`.
+This collector is scoped to the workstation's current SATA disk layout, not a
+generic SMART plugin for other machines. It reads existing self-test results;
+it does not schedule disk tests.
+
 ## Secrets and environment
 
 Keep real credentials in the existing `external_vars.yml`, preferably as `!vault`

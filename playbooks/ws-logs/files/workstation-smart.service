@@ -1,0 +1,11 @@
+[Unit]
+Description=Collect workstation SSD SMART metrics for Telegraf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/sbin/workstation-smart
+StateDirectory=workstation-smart
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true
+TimeoutStartSec=120

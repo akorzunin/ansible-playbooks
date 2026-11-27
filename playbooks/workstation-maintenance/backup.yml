@@ -1,0 +1,111 @@
+---
+- name: Back up workstation infrastructure without stopping services
+  hosts: local_workstation
+  gather_facts: true
+  vars:
+    ansible_ssh_host_key_checking: true
+    workstation_backup_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/backups/local_workstation"
+    workstation_backup_vault_password_file: "{{ playbook_dir }}/../../.ansible_pass"
+    workstation_backup_name: "{{ inventory_hostname }}-infra-{{ ansible_facts.date_time.iso8601_basic_short }}Z.tar.gz.vault"
+  tasks:
+    - name: Prepare the private controller backup directory
+      ansible.builtin.file:
+        path: "{{ workstation_backup_dir }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+
+    - name: Stage, encrypt and verify the backup
+      when: not ansible_check_mode
+      block:
+        - name: Allocate volatile host staging
+          ansible.builtin.tempfile:
+            path: /dev/shm
+            state: directory
+            prefix: workstation-infra-
+          register: workstation_backup_remote
+
+        - name: Allocate volatile controller staging
+          ansible.builtin.tempfile:
+            path: /dev/shm
+            state: directory
+            prefix: workstation-infra-
+          delegate_to: localhost
+          register: workstation_backup_local
+
+        - name: Build the archive with consistent SQLite snapshots
+          ansible.builtin.script:
+            cmd: >-
+              files/backup.py {{ workstation_backup_remote.path | quote }}
+              {{ ansible_facts.env.HOME | quote }} {{ ansible_facts.user_uid }}
+            executable: /usr/bin/python3
+          become: true
+          changed_when: true
+
+        - name: Fetch archive over verified SSH
+          ansible.builtin.fetch:
+            src: "{{ workstation_backup_remote.path }}/infra.tar.gz"
+            dest: "{{ workstation_backup_local.path }}/infra.tar.gz"
+            flat: true
+
+        - name: Encrypt the archive on the controller
+          ansible.builtin.command:
+            argv:
+              - ansible-vault
+              - encrypt
+              - --vault-password-file
+              - "{{ workstation_backup_vault_password_file }}"
+              - --output
+              - "{{ workstation_backup_local.path }}/{{ workstation_backup_name }}"
+              - "{{ workstation_backup_local.path }}/infra.tar.gz"
+          delegate_to: localhost
+          environment:
+            ANSIBLE_CONFIG: "{{ playbook_dir }}/../../ansible.cfg"
+          changed_when: true
+
+        - name: Decrypt into volatile staging to verify recoverability
+          ansible.builtin.command:
+            argv:
+              - ansible-vault
+              - decrypt
+              - --vault-password-file
+              - "{{ workstation_backup_vault_password_file }}"
+              - --output
+              - "{{ workstation_backup_local.path }}/verified.tar.gz"
+              - "{{ workstation_backup_local.path }}/{{ workstation_backup_name }}"
+          delegate_to: localhost
+          environment:
+            ANSIBLE_CONFIG: "{{ playbook_dir }}/../../ansible.cfg"
+          changed_when: false
+
+        - name: Compare the original and recovered archive
+          ansible.builtin.command:
+            argv: [cmp, "{{ workstation_backup_local.path }}/infra.tar.gz", "{{ workstation_backup_local.path }}/verified.tar.gz"]
+          delegate_to: localhost
+          changed_when: false
+
+        - name: Save only the encrypted archive off-host
+          ansible.builtin.copy:
+            src: "{{ workstation_backup_local.path }}/{{ workstation_backup_name }}"
+            dest: "{{ workstation_backup_dir }}/{{ workstation_backup_name }}"
+            decrypt: false
+            mode: "0600"
+          delegate_to: localhost
+
+        - name: Report the verified backup location
+          ansible.builtin.debug:
+            msg: "Verified encrypted archive: {{ workstation_backup_dir }}/{{ workstation_backup_name }}"
+      always:
+        - name: Remove host plaintext staging
+          ansible.builtin.file:
+            path: "{{ workstation_backup_remote.path }}"
+            state: absent
+          become: true
+          when: workstation_backup_remote.path is defined
+
+        - name: Remove controller plaintext staging
+          ansible.builtin.file:
+            path: "{{ workstation_backup_local.path }}"
+            state: absent
+          delegate_to: localhost
+          when: workstation_backup_local.path is defined

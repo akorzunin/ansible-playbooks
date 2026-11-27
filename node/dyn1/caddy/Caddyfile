@@ -1,0 +1,3 @@
+# Site snippets are staged by the DWMan deployment repository on this host.
+# No global options: vpn_node owns the shared VPN SNI router.
+import /etc/caddy/sites/*.caddy

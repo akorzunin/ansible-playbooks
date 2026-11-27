@@ -18,6 +18,18 @@
     vpn_node_ssh_private_key_path: "{{ dyn_private }}/ssh/probe"
     vpn_node_ssh_public_key_path: "{{ dyn_private }}/ssh/probe.pub"
   pre_tasks:
+    - name: Check for persistent node-specific VPN settings
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/../../node/{{ dyn_name }}/vpn.yaml"
+      delegate_to: localhost
+      become: false
+      register: dyn_vpn_settings
+
+    - name: Retain shared application HTTPS routing on dynamic node redeploys
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../../node/{{ dyn_name }}/vpn.yaml"
+      when: dyn_vpn_settings.stat.exists
+
     # The imported bootstrap has verified a fresh non-root connection and sudo.
     # Update the manual-access alias too, not only the disposable vpn_test inventory.
     - name: Refresh dynamic node access after verified administrator bootstrap

@@ -59,11 +59,12 @@
       - run
       - --rm
       - --network=none
-      - --volume=/srv/deploy/caddy/config/Caddyfile.vpn-candidate:/etc/caddy/Caddyfile:ro
+      # Mount imported site snippets too, not only the top-level candidate.
+      - --volume=/srv/deploy/caddy/config:/etc/caddy:ro
       - caddy-l4-vpn:2.11.4
       - caddy
       - validate
-      - --config=/etc/caddy/Caddyfile
+      - --config=/etc/caddy/Caddyfile.vpn-candidate
       - --adapter=caddyfile
   changed_when: false
 

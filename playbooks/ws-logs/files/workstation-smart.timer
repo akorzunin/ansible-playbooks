@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh workstation SMART metrics every five minutes
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=5min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
