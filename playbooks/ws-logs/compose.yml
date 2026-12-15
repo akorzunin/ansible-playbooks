@@ -73,9 +73,8 @@ services:
     image: grafana/loki:3.6.3
     container_name: loki
     restart: unless-stopped
-    ports:
-      - "3100:3100"
     volumes:
+      - loki_data:/loki
       - ./loki-config.yaml:/etc/loki/local-config.yaml:ro
     command: -config.file=/etc/loki/local-config.yaml
     labels:
@@ -110,3 +109,6 @@ services:
       - /usr/bin/nvidia-smi:/usr/bin/nvidia-smi
     labels:
       org.opencontainers.group: "monitoring"
+
+volumes:
+  loki_data:

@@ -134,7 +134,7 @@
         marker: "# {mark} sing-box profile log redaction"
         # Keep the same layer4 listener and redaction as a full edge deploy.
         block: >-
-          {{ lookup('ansible.builtin.file', playbook_dir + '/../pi-caddy/Caddyfile').split(
+          {{ lookup('ansible.builtin.file', playbook_dir + '/../workstation-caddy/Caddyfile').split(
              '# BEGIN sing-box profile log redaction')[1].split('# END sing-box profile log redaction')[0] | trim }}
       changed_when: false
 

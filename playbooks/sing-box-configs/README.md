@@ -238,7 +238,7 @@ VLESS exit, preserving its REALITY keys, Vision and XUDP. Clients establish the
 inner session with the exit, not with an SSH server. The selector default and
 existing SSH choices are independent of this route.
 
-Deploy [workstation Caddy](../pi-caddy/README.md) first. Publication runs
+Deploy [workstation Caddy](../workstation-caddy/README.md) first. Publication runs
 `workstation-vless.yaml` to update a separate `/srv/deploy/workstation-vless`
 container, not the active workstation client. Only the relay SNI is passed
 through on TCP/443. The server private key (`workstation_reality_private_key`)
@@ -547,8 +547,8 @@ edge Caddy (`/srv/deploy/caddy`). Caddyfile changes are staged and validated bef
 activation, with rollback on reload failure. Updates preserve its file bind mount;
 a pre-existing stale mount is detected and repaired by recreating the router
 container (brief HTTPS outage). The route and log redaction are also in
-`playbooks/pi-caddy/Caddyfile` (legacy directory name) so a later full edge Caddy
-deployment retains them. See `playbooks/pi-caddy/README.md` for the router cutover.
+`playbooks/workstation-caddy/Caddyfile` so a later full edge Caddy deployment
+retains them. See [Workstation edge Caddy](../workstation-caddy/README.md) for the router cutover.
 
 To rotate a leaked platform URL, use `ansible-vault edit` to replace its token in
 `sing_box_secrets.tokens` with 64 random lowercase hex characters and republish.

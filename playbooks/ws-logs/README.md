@@ -145,9 +145,7 @@ The migration:
    NVIDIA GPUs** dashboards, data sources, availability rule, and Telegram contact point.
 5. Validates Prometheus configuration with `promtool`, reconciles Compose changes,
    restarts services to reload changed configuration, and waits for Grafana readiness.
-   Unchanged containers are not force-recreated: Loki currently has container-local
-   storage, which survives restarts but not recreation. Persistent Loki storage is
-   still needed before changing its image or Compose configuration.
+   Unchanged containers are not force-recreated.
 
 The provisioning file owns the **entire org-1 notification-policy tree** and
 replaces the old policy with Telegram routing, including NoData/Error alerts.
@@ -169,6 +167,15 @@ ansible-playbook -i ./hosts \
 
 Override `remote_install_path` if the existing stack lives elsewhere. Don't run a
 second Grafana against an empty directory and mistake it for a migration.
+
+## Internal Loki logging
+
+Vector and Grafana use `http://loki:3100` over the monitoring Compose network.
+Loki is not published on the host, and its named `loki_data` volume survives
+container recreation. When upgrading an older stack with no mount at `/loki`,
+stop Loki and archive its `/loki` directory before applying the new Compose file.
+Restore the archive into the new volume before starting the replacement container,
+preserving file ownership. The Grafana/configuration backup does not include these logs.
 
 ## VPN monitor
 

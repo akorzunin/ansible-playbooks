@@ -1,7 +1,7 @@
 # Workstation edge Caddy
 
-The directory name is retained from the old Pi deployment. `deploy.yaml` now targets
-`remote_workstation` (`192.168.1.132`), installing into `/srv/deploy/caddy`.
+`deploy.yaml` targets `remote_workstation` (`192.168.1.132`), installing into
+`/srv/deploy/caddy`.
 Caddy uses host networking, with TCP 80/443, UDP 443 (HTTP/3), and its admin API on
 loopback port 2019. The separate `sing-box-configs` container remains on port 18085.
 
@@ -17,7 +17,7 @@ and UDP/443 stay on Caddy.
 Run from the repository root:
 
 ```sh
-ansible-playbook -i hosts --vault-password-file .ansible_pass playbooks/pi-caddy/deploy.yaml
+ansible-playbook -i hosts --vault-password-file .ansible_pass playbooks/workstation-caddy/deploy.yaml
 ```
 
 Deploy this edge before `playbooks/sing-box-configs/deploy.yaml`. The playbook
@@ -116,7 +116,7 @@ applications, and profile endpoint behavior. Existing playback connections may
 need reconnecting before they take the new path.
 
 Once verified, stop the old Pi Caddy, leaving its state intact for rollback. Do not
-stop unrelated Pi services used as upstreams (Homepage, Portainer, WoL).
+stop unrelated Pi services used as upstreams (Portainer, WoL).
 
 ## Rollback
 

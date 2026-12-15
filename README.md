@@ -94,7 +94,6 @@ files; it tells you to migrate or reconcile them instead.
 | `hosts`, `external_vars.yml` | Same names (required) |
 | `playbooks/3proxy/users.env` | `playbooks/3proxy/users.env` |
 | `playbooks/duckdns-ui/.env` | `playbooks/duckdns-ui/.env` |
-| `playbooks/firefly/.env`, `.db.env`, `.importer.env` | Same paths under `playbooks/firefly/` |
 | `playbooks/wake-on-lan/computers.txt` | `playbooks/wake-on-lan/computers.txt` |
 | `infra/cherry-vpn/cherry-token.vault`, `terraform.tfvars` | `cherry-vpn/cherry-token.vault`, `cherry-vpn/terraform.tfvars` |
 

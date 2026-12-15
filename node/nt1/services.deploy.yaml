@@ -6,7 +6,5 @@
     - role: portainer
       portainer_version: "2.33.5"
     - role: monitoring_client
-    - role: vector
-      vector_version: "0.51.1-alpine"
   vars_files:
     - "{{ lookup('env', 'PWD') }}/external_vars.yml"

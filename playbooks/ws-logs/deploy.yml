@@ -254,8 +254,7 @@
         wait: true
         wait_timeout: 120
 
-    # Restart to reload bind-mounted files, preserving Loki's container-local data.
-    # Persistent /loki storage is still needed to survive an image/config recreation.
+    # Restart to reload bind-mounted files without recreating unchanged containers.
     - name: Reload services when managed configuration changes
       community.docker.docker_compose_v2:
         project_src: "{{ remote_install_path }}"

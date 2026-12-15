@@ -79,9 +79,6 @@ done
 for file in \
     playbooks/3proxy/users.env \
     playbooks/duckdns-ui/.env \
-    playbooks/firefly/.env \
-    playbooks/firefly/.db.env \
-    playbooks/firefly/.importer.env \
     playbooks/wake-on-lan/computers.txt; do
     check_file "$file"
 done

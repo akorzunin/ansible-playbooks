@@ -15,7 +15,7 @@ class SharkordDeploymentTests(unittest.TestCase):
         self.service = self.compose["services"]["sharkord"]
 
     def test_reuses_existing_chat_route_without_changing_caddy(self):
-        caddy = (HERE.parent / "pi-caddy" / "Caddyfile").read_text()
+        caddy = (HERE.parent / "workstation-caddy" / "Caddyfile").read_text()
         self.assertIn("chat.akorz.duckdns.org {\n    reverse_proxy 192.168.1.132:3333", caddy)
         self.assertIn("192.168.1.132:3333:4991/tcp", self.service["ports"])
         self.assertEqual(self.play["hosts"], "remote_workstation")

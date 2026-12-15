@@ -634,6 +634,18 @@ class MonitoringTests(unittest.TestCase):
             {"monitoring-prometheus", "monitoring-loki"},
         )
 
+    def test_loki_uses_private_network_and_persistent_storage(self):
+        compose = yaml.safe_load((STACK / "compose.yml").read_text())
+        loki = compose["services"]["loki"]
+        self.assertNotIn("ports", loki)
+        self.assertIn("loki_data:/loki", loki["volumes"])
+        self.assertIn("loki_data", compose["volumes"])
+        vector = yaml.safe_load((STACK / "vector.yaml").read_text())
+        self.assertEqual(vector["sinks"]["my_sink_id"]["endpoint"], "http://loki:3100")
+        sources = yaml.safe_load((STACK / "grafana/provisioning/datasources/monitoring.yml").read_text())
+        self.assertEqual(next(source["url"] for source in sources["datasources"]
+                              if source["uid"] == "monitoring-loki"), "http://loki:3100")
+
     def test_wrapped_readiness_queries_preserve_all_metric_names(self):
         expected = {
             "cpu_usage_idle", "mem_available", "mem_total", "disk_free", "disk_total",

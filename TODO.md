@@ -1,9 +1,4 @@
-- rm unused domains:
-    - loki.akorz.duckdns.org
-    - homepage.akorz.duckdns.org (+change kuma healthcheck domain)
-    - firefly.akorz.duckdns.org
-    - open-webui.akorz.duckdns.org
-- i dont think pi-caddy is used anymore > better layout for state of infra on ws and other services
+- Improve the repository layout for workstation and other service deployments.
 - arr bot:
     - autocleanup for arr bot
     - prioritize 1 ep if downloading series

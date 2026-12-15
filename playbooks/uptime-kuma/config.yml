@@ -1,4 +1,4 @@
-# Exported read-only from the workstation on 2026-10-12.
+# Based on the workstation's 2026-10-12 export.
 # Names are reconciliation keys: renaming creates a new object; nothing is deleted.
 kuma_username: admin
 
@@ -23,8 +23,8 @@ kuma_notifications:
 kuma_monitors:
   - name: workstation
     type: http
-    url: https://homepage.akorz.duckdns.org/
-    description: Aboba
+    url: https://grafana.akorz.duckdns.org/api/health
+    description: Workstation Grafana health through public HTTPS
     active: true
     weight: 2000
     interval: 600

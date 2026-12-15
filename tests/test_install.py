@@ -11,9 +11,6 @@ INSTALLER = Path(__file__).resolve().parents[1] / "install.sh"
 OPTIONAL_INPUTS = (
     "playbooks/3proxy/users.env",
     "playbooks/duckdns-ui/.env",
-    "playbooks/firefly/.env",
-    "playbooks/firefly/.db.env",
-    "playbooks/firefly/.importer.env",
     "playbooks/wake-on-lan/computers.txt",
 )
 
@@ -150,7 +147,7 @@ class InstallTests(unittest.TestCase):
             self.assertEqual((self.repo / name).readlink(), source)
             self.assertEqual(source.read_text(), "local fixture\n")
             self.assertEqual(source.stat().st_mode & 0o777, 0o600)
-        self.assertEqual((self.dropbox / "playbooks/firefly").stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.dropbox / "playbooks/3proxy").stat().st_mode & 0o777, 0o700)
 
         self.repo = self.root / "second checkout"
         self.repo.mkdir()

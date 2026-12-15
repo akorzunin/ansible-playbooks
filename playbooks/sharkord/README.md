@@ -32,7 +32,7 @@ On the Keenetic router, add these rules without changing existing HTTPS/SSH rule
 | UDP | 40000 | 192.168.1.132 | 40000 |
 | TCP | 40000 | 192.168.1.132 | 40000 |
 
-See [the Caddy README](../pi-caddy/README.md) for the private router-management
+See [the Caddy README](../workstation-caddy/README.md) for the private router-management
 SSH tunnel. This playbook does **not** alter the router. A working web page does
 not prove WebRTC works; test a call between two clients on different networks.
 LAN clients may need router NAT loopback to reach the advertised WAN address.

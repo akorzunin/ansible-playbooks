@@ -60,18 +60,6 @@ wol.akorz.duckdns.org {
 grafana.akorz.duckdns.org {
     reverse_proxy 192.168.1.132:3000
 }
-firefly.akorz.duckdns.org {
-    reverse_proxy 192.168.1.132:8081
-}
-loki.akorz.duckdns.org {
-    basicauth {
-        admin $2a$14$4vje.NUXnXql9H4mKa5fvOAnOWI34bMaUBbfGKfQrqoj1UEUm1gaW
-    }
-    reverse_proxy 192.168.1.132:3100
-}
-homepage.akorz.duckdns.org {
-    reverse_proxy 192.168.1.58:3030
-}
 dwman-test.akorz.duckdns.org {
     reverse_proxy 192.168.1.132:8088
 }
@@ -86,9 +74,6 @@ test-aurora-api.akorz.duckdns.org {
 }
 test-polar-lights.akorz.duckdns.org {
     reverse_proxy 192.168.1.132:8090
-}
-open-webui.akorz.duckdns.org {
-    reverse_proxy 192.168.1.132:8080
 }
 chat.akorz.duckdns.org {
     reverse_proxy 192.168.1.132:3333

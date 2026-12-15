@@ -32,6 +32,7 @@ ansible-playbook playbooks/uptime-kuma/configure.yaml -i hosts \
 
 Configuration is deliberately separate from deployment: `deploy.yaml` alone
 keeps existing data/configuration, and does not call the configuration API.
+The `workstation` monitor checks Grafana's `/api/health` endpoint over public HTTPS.
 
 Reconciliation matches exact names, resolves notification IDs dynamically, and
 updates in place to retain monitor history. Repeating it with no changes does

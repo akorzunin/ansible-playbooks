@@ -1,8 +1,0 @@
-services:
-    open-webui:
-        container_name: open-webui
-        image: ghcr.io/open-webui/open-webui:v0.6.15
-        network_mode: host
-        volumes:
-            - ./data:/app/backend/data
-        restart: unless-stopped
