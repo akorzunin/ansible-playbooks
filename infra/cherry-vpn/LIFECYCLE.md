@@ -7,9 +7,9 @@ published choices are `dynN-ssh`, `dynN-naive`, `dynN-vless`, plus chained SSH
 and VLESS when the corresponding workstation hops exist. Neither Hysteria nor VLESS-over-Naïve is part of
 the dynamic setup.
 
-**Repository changes alone do not migrate running services.** In particular,
-the current dyn1 connection can continue using its existing `cherry-*` config
-until a separately supervised migration. Do not restart an agent's transport
+**dyn1 was retired on 2026-12-15.** [dyn2](../../node/dyn2/README.md) is the
+only remaining exit and hosts DWMan test. Migrate the application and verify a
+surviving exit before retiring its VM. Do not restart an agent's transport
 while that agent is using it.
 
 ## Prerequisites
@@ -32,7 +32,7 @@ again. For a genuinely new name:
 
 ```sh
 # Region is optional; omitted means inherit the shared terraform.tfvars region.
-bash infra/cherry-vpn/tofu.sh --node dyn2 initialize-node --region NL-Amsterdam
+bash infra/cherry-vpn/tofu.sh --node dyn3 initialize-node --region NL-Amsterdam
 ```
 
 This explicitly creates a new encrypted empty state with an independent
@@ -52,19 +52,19 @@ to avoid an in-place infrastructure update; new nodes use `dynN` provider names.
 
 Check `python3 infra/cherry-vpn/catalogue.py` first. The destination must have
 stock for the node's current plan. This releases **both IPs and the VM** before
-recreation; capacity is not reserved. The example keeps dyn2's plan and floating
+recreation; capacity is not reserved. The example keeps dyn3's plan and floating
 IP option. Run the second command only after successful retirement.
 
 ```sh
 ansible-playbook -i hosts --vault-password-file .ansible_pass \
-  infra/cherry-vpn/destroy.yaml -e dyn_node=dyn2 \
-  -e dyn_fallback=dyn1-vless -e dyn_fallback_node=dyn1 \
+  infra/cherry-vpn/destroy.yaml -e dyn_node=dyn3 \
+  -e dyn_fallback=dyn2-vless -e dyn_fallback_node=dyn2 \
   -e dyn_check_from_workstation=true -e vpn_node_duckdns_from_workstation=true \
-  -e '{"dyn_confirm":"destroy dyn2"}' &&
+  -e '{"dyn_confirm":"destroy dyn3"}' &&
 ansible-playbook -i hosts --vault-password-file .ansible_pass \
-  infra/cherry-vpn/provision.yaml -e dyn_node=dyn2 -e dyn_region=SG-Singapore \
+  infra/cherry-vpn/provision.yaml -e dyn_node=dyn3 -e dyn_region=SG-Singapore \
   -e dyn_check_from_workstation=true -e vpn_node_duckdns_from_workstation=true \
-  -e '{"dyn_confirm":"deploy dyn2"}' \
+  -e '{"dyn_confirm":"deploy dyn3"}' \
   -e '{"dyn_ssh_proxy_command":"nc -X connect -x 127.0.0.1:12334 %h %p"}'
 ```
 
@@ -221,7 +221,7 @@ Other nodes and active clients are not reconfigured. Refresh an enrolled client
 and explicitly select a new choice. Failed UDP tests stop publication; STUN
 success does not establish Discord voice or long-term path quality.
 
-## Migrate legacy dyn1 naming
+## Historical migration of legacy dyn1 naming (retired)
 
 Run the provision entry point with `-e dyn_node=dyn1` **only in a supervised
 maintenance window**, with an independent management path available. Its plan
@@ -246,18 +246,21 @@ hard-coded GE2 fallback (GE2 may already be retired):
 
 ```sh
 ansible-playbook -i hosts --vault-password-file .ansible_pass \
-  infra/cherry-vpn/destroy.yaml -e dyn_node=dyn2 \
-  -e dyn_fallback=dyn1-vless -e dyn_fallback_node=dyn1
+  infra/cherry-vpn/destroy.yaml -e dyn_node=dyn3 \
+  -e dyn_fallback=dyn2-vless -e dyn_fallback_node=dyn2
 ```
 
-After plan review, type **`destroy dyn2`**. The playbook removes only dyn2 profile
-entries, uses the fallback only if dyn2 was the default, publishes/tests surviving
-exits, removes dyn2's managed inventory blocks and refreshes monitoring, then
+After plan review, type **`destroy dyn3`**. The playbook removes only dyn3 profile
+entries, uses the fallback only if dyn3 was the default, publishes/tests surviving
+exits, removes dyn3's managed inventory blocks and refreshes monitoring, then
 applies the saved deletion plan. Finally it backs up state, confirms no managed
-resources remain in that backend, clears only `akorz-dyn2` DNS, and deletes stale
+resources remain in that backend, clears only `akorz-dyn3` DNS, and deletes stale
 inventory/SSH pins. Keys, Vaults, encrypted plans and state backups are retained.
 It refuses to publish an empty/broken selector or proceed without a surviving
 exit. Deleting the final exit requires a separately designed client shutdown.
+If the standalone [VPN monitor](../../playbooks/vpn-monitor/README.md) was
+probing the retired node, refresh its configuration from the updated Vault too.
+Redeploying `ws-logs` alone only changes the host scrape targets.
 
 ## Failure recovery
 

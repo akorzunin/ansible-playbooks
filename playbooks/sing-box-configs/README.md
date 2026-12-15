@@ -45,13 +45,10 @@ supplied Windows profile, so VLESS connectivity (and consequently UDP) needs
 separate investigation; hosting/config distribution itself is working. Those
 observations refer to the earlier nt1-only trial, not the new Cherry VLESS endpoint.
 
-**Current publication:** GE2 is blocked; all GE2 direct/chained routes and
-`aurora-vless` are removed from the shared Vault and generated profiles. Every
-platform defaults to `cherry-vless`, with Cherry SSH, Naïve, Hysteria 2,
-VLESS-via-Naïve and SSH-via-workstation also selectable. Enrollment URLs/tokens
-are unchanged; refresh enrolled clients. The workstation proxy already uses
-`cherry-vless` and is not switched by profile publication. GE2 host monitoring
-and its VPN probes are retired; no replacement probes are implicitly enabled.
+**Current publication:** dyn1 was retired on 2026-12-15. Refresh enrolled clients
+using the same URLs/tokens. All platforms now offer dyn2 SSH, Naïve and VLESS,
+plus SSH and VLESS via the workstation. The workstation proxy uses `dyn2-vless`
+independently of publication. GE2 routes, monitoring and probes remain retired.
 Do not redeploy GE2 with profile registration enabled: the reusable
 [`vpn_node` deployment](../../roles/vpn_node/README.md) would register it again.
 
@@ -88,7 +85,7 @@ outbound files are needed, and a fresh controller never generates replacement to
 
 - Manual selection only through `proxy`; Auto/URLTest is removed because successful
   probes did not reliably predict usable connections on mobile networks.
-- All platforms default to `dyn1-vless`.
+- All platforms default to `dyn2-vless`.
 - `workstation-hop` and `workstation-vless-hop` are internal transports, not
   selectable exits. Select `dynN-ssh-via-workstation` or `dynN-vless-via-workstation`
   to use the corresponding [workstation hop](#workstation-hops).

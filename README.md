@@ -38,8 +38,9 @@ on port `20171` and provides `http://proxy:20171` on the `outbound-proxy` networ
 
 See [the Cherry Servers/OpenTofu trial guide](infra/cherry-vpn/README.md) for
 credential setup, price guardrails, a disposable SSH proxy and regional probes.
-The original Cherry VM `dyn1` was destroyed on 2026-11-01; a replacement is
-now active. Published profiles have a separate default from the workstation proxy.
+`dyn1` was retired on 2026-12-15. [dyn2](node/dyn2/README.md) hosts DWMan test
+and is the sole dynamic exit. Published profiles and the workstation proxy both
+use `dyn2-vless` by default, configured independently.
 GE2 is blocked: its host monitoring and VPN probes are retired, and
 all GE2 routes plus `aurora-vless` are removed from generated profiles.
 Private URLs/tokens are unchanged; refresh enrolled clients. The reusable

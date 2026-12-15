@@ -4,15 +4,12 @@ Deploy the sibling [vpn-monitor](../../../vpn-monitor) checkout and provision it
 metrics in the existing workstation Prometheus/Grafana stack. No VPN servers,
 active clients, DNS records or firewall rules are changed.
 
-## Current status: retired probes
+## Current status
 
-GE2 is blocked and has been removed from the allowlist, including its UDP endpoint.
-`config.yaml` now has `servers: []`; the workstation monitor is stopped and
-`monitoring_vpn_monitor_enabled: false` removes its Prometheus scrape job. History
-is retained. Before deploying again, review the surviving Vault routes and enable
-the inventory opt-in. `deploy.yml` now discovers standalone servers from Vault by
-default, even when the tracked list is empty; it rejects an empty discovered list. The GE2-specific echo deployment playbook
-has been removed. No changes are made on the blocked server itself.
+The workstation monitor probes dyn2 SSH, Naïve and VLESS. It switched from dyn1
+on 2026-12-15, retaining history. GE2 and its UDP echo endpoint remain retired.
+`config.yaml` has an empty manual allowlist; `deploy.yml` discovers standalone
+servers from Vault by default and rejects an empty discovered list.
 
 ## Inputs
 

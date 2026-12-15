@@ -37,8 +37,8 @@ Vault snapshot is in `.ansible/dwman-dyn2/` and the local Dropbox folder
 test-09dff3aa46f338477000f5bec5898e3e43f799ba00956c6d9219f9b2b69a230a.tar.vault
 ```
 
-GitHub's `test` environment now targets dyn2 and CI is enabled again. Verify
-the next Actions deployment before retiring the stopped dyn1 copy.
+GitHub's `test` environment now targets dyn2 and CI is enabled again. The dyn1
+VM has been deleted. Verify the next Actions deployment against dyn2.
 HTTPS health, the frontend, authenticated user list and
 Spotify redirect to the unchanged `/get_token` callback passed. Browser login,
 playlist saving and Telegram delivery still need an end-to-end check.

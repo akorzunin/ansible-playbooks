@@ -25,5 +25,5 @@ targets:
   - name: cloudflare
     url: https://www.cloudflare.com/cdn-cgi/trace
     status: 200
-# GE2 is blocked. Keep the monitor disabled until new targets are explicitly approved.
+# Manual allowlist only; the deployment discovers standalone routes from Vault.
 servers: []

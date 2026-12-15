@@ -8,7 +8,8 @@ The directory and API token keep their provider names deliberately.
 
 See **[LIFECYCLE.md](LIFECYCLE.md)** for creation, deletion, migration and
 [optional floating IPv4 ingress](LIFECYCLE.md#optional-floating-vpn-ingress).
-This change does not alter the running dyn1 connection or publish profiles.
+`dyn1` was retired on 2026-12-15. [dyn2](../../node/dyn2/README.md) is the
+remaining exit and hosts DWMan test on its primary address.
 Historical measurements are in [VLESS-REVIEW.md](VLESS-REVIEW.md); they are not
 live account status or a guarantee of Discord voice connectivity.
 
