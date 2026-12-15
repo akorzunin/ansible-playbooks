@@ -14,25 +14,79 @@
         owner: "{{ ansible_user }}"
         mode: "0755"
 
+    - name: Keep site credentials and certificate storage outside the Docker build context
+      ansible.builtin.file:
+        path: "{{ remote_install_path }}/build"
+        state: directory
+        mode: "0755"
+
+    - name: Stage the shared layer4 build recipe
+      ansible.builtin.copy:
+        src: "{{ local_path }}/../../roles/caddy/files/Dockerfile"
+        dest: "{{ remote_install_path }}/build/Dockerfile"
+        mode: "0644"
+
+    - name: Build the pinned SNI router unless already loaded
+      community.docker.docker_image:
+        name: caddy-l4-nt1:2.11.4
+        source: build
+        build:
+          path: "{{ remote_install_path }}/build"
+
     - name: Copy files to service directory
       ansible.builtin.copy:
         src: "{{ local_path }}/{{ item }}"
         dest: "{{ remote_install_path }}"
         mode: "0644"
-        remote_src: false
+        backup: true
+      register: router_files
       loop:
         - Caddyfile
         - compose.yaml
 
-    - name: Validate Caddy configuration before activation
-      ansible.builtin.command:
-        cmd: docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-        chdir: "{{ remote_install_path }}"
-      changed_when: false
+    - name: Activate the router and verify ordinary HTTPS still works
+      block:
+        - name: Validate Caddy configuration before activation
+          ansible.builtin.command:
+            cmd: docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+            chdir: "{{ remote_install_path }}"
+          changed_when: false
 
-    # Atomic file copies can replace the bind-mounted inode; recreate to load them.
-    - name: Deploy reverse_proxy
-      ansible.builtin.command:
-        cmd: docker compose up -d --force-recreate
-        chdir: "{{ remote_install_path }}"
-      changed_when: true
+        # Atomic file copies can replace the bind-mounted inode; recreate to load them.
+        - name: Deploy reverse_proxy
+          ansible.builtin.command:
+            cmd: docker compose up -d --force-recreate caddy
+            chdir: "{{ remote_install_path }}"
+          changed_when: true
+
+        # uri cannot pin a loopback destination while preserving TLS SNI and verification.
+        - name: Check a non-relay SNI through the live TLS listener  # noqa: command-instead-of-module
+          ansible.builtin.command:
+            cmd: >-
+              curl --noproxy '*' --resolve configs.akorz.duckdns.org:443:127.0.0.1
+              --max-time 5 --silent --output /dev/null --write-out '%{http_code}'
+              https://configs.akorz.duckdns.org/android.json
+          register: router_https
+          until: router_https.stdout == '404'
+          retries: 15
+          delay: 2
+          changed_when: false
+      rescue:
+        - name: Restore previous files
+          ansible.builtin.copy:
+            remote_src: true
+            src: "{{ item.backup_file }}"
+            dest: "{{ item.dest }}"
+            mode: "0644"
+          loop: "{{ router_files.results | selectattr('backup_file', 'defined') }}"
+
+        - name: Bring back the previous router
+          ansible.builtin.command:
+            cmd: docker compose up -d --force-recreate caddy
+            chdir: "{{ remote_install_path }}"
+          changed_when: true
+          when: router_files.results | selectattr('backup_file', 'defined') | length > 0
+
+        - name: Report failed activation
+          ansible.builtin.fail:
+            msg: Edge router validation or HTTPS probe failed; check the restored deployment.

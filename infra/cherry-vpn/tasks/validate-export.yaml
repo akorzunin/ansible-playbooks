@@ -1,0 +1,17 @@
+---
+- name: Require only the selected deployment and its current direct export
+  vars:
+    dyn_export: "{{ lookup('ansible.builtin.file', dyn_private ~ '/' ~ dyn_name ~ '-outbounds.json') | from_json }}"
+    dyn_public: "{{ hostvars[dyn_name].vpn_node_bind_address | default(hostvars[dyn_name].ansible_host, true) }}"
+  ansible.builtin.assert:
+    that:
+      - not ansible_check_mode
+      - ansible_limit is not defined
+      - dyn_name is match('^dyn[1-9][0-9]*$')
+      - groups.get('vpn_test', []) == [dyn_name]
+      - sing_box_extra_outbounds_file | default('') | length == 0
+      - dyn_export | selectattr('detour', 'defined') | list | length == 0
+      - dyn_export | map(attribute='tag') | sort == [dyn_name ~ '-naive', dyn_name ~ '-ssh', dyn_name ~ '-vless']
+      - dyn_export | selectattr('type', 'in', ['ssh', 'vless']) | map(attribute='server') | list == [dyn_public, dyn_public]
+      - dyn_export | selectattr('type', 'equalto', 'naive') | map(attribute='server') | list == [dyn_domain]
+  no_log: true

@@ -1,12 +1,15 @@
 ---
 - name: Save an encrypted lifecycle plan without interactive variable prompts
+  # OpenTofu 1.13 reports -var=allocation_checks=true as a string in plan JSON.
+  # Use the typed true default for new VMs; review-plan still requires boolean true.
   ansible.builtin.command:
     argv: >-
       {{ ['bash', playbook_dir ~ '/tofu.sh', '--node', dyn_name, 'plan', '-input=false', '-no-color',
-          '-out=private/lifecycle.tfplan',
-          '-var=allocation_checks=' ~
-          ('true' if dyn_operation == 'deploy' and
-           'cherryservers_server.vpn' not in dyn_tracked_resources.stdout_lines else 'false')] +
+          '-out=private/lifecycle.tfplan'] +
+         (['-var=allocation_checks=false'] if dyn_operation == 'destroy' or
+          'cherryservers_server.vpn' in dyn_tracked_resources.stdout_lines else []) +
+         (['-replace=cherryservers_ip.ingress[0]'] if dyn_operation == 'rotate' and
+          'cherryservers_ip.ingress[1]' not in dyn_tracked_resources.stdout_lines else []) +
          (['-destroy'] if dyn_operation == 'destroy' else []) }}
   changed_when: false
   no_log: true
@@ -32,12 +35,14 @@
   ansible.builtin.pause:
     prompt: >-
       Check {{ dyn_name }}'s project, region, plan and account price above.
-      {{ 'Billing starts at apply; configuration failures do not stop billing.' if dyn_operation == 'deploy'
+      {{ 'Billing starts at apply, even if setup fails. Any floating IP is EXTRA, not included in the compute quote.' if dyn_operation == 'deploy'
+         else 'Rotation releases the previous IP. Both IPs bill during overlap. Clients must refresh.' if dyn_operation == 'rotate'
          else 'Profiles and monitoring will be retired before deletion; clients must refresh.' }}
       Type '{{ dyn_operation }} {{ dyn_name }}' to continue, anything else to abort
   register: dyn_approval
+  when: dyn_confirm is not defined
 
-- name: Require a typed approval even on noninteractive runs
+- name: Require approval for this exact operation and node
   ansible.builtin.assert:
-    that: dyn_approval.user_input | default('') == dyn_operation ~ ' ' ~ dyn_name
+    that: dyn_confirm | default(dyn_approval.user_input | default('')) == dyn_operation ~ ' ' ~ dyn_name
     fail_msg: Not approved; no apply or profile changes were performed.

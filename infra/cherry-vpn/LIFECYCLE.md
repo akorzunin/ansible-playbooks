@@ -4,7 +4,7 @@ A node's role identity is `dyn1`, `dyn2`, etc. Provider-specific names belong on
 to the provisioning adapter. Use `-e dyn_node=dynN` on every Ansible entry point;
 the default is `dyn1` for compatibility. DNS is `akorz-dynN.duckdns.org` and
 published choices are `dynN-ssh`, `dynN-naive`, `dynN-vless`, plus chained SSH
-when the workstation hop exists. Neither Hysteria nor VLESS-over-Naïve is part of
+and VLESS when the corresponding workstation hops exist. Neither Hysteria nor VLESS-over-Naïve is part of
 the dynamic setup.
 
 **Repository changes alone do not migrate running services.** In particular,
@@ -41,11 +41,156 @@ It refuses an existing local node or shared node directory. No server is
 allocated. After interrupted initialization, inspect/recover the partial local
 and shared files; do not blindly delete state and retry. The region is saved per
 node. To choose another region for an **existing** node, destroy it first, then
-edit its node inputs and provision again; lifecycle refuses updates/replacements.
+provision with `-e dyn_region=SG-Singapore` (example below). The region is
+persisted only for an empty additional node; lifecycle refuses replacements.
 
 For dyn1, edit its original `terraform.tfvars` only after destroying the VM.
 Existing dyn1 provider hostname/key registration names are deliberately retained
 to avoid an in-place infrastructure update; new nodes use `dynN` provider names.
+
+## Move an additional node to another region
+
+Check `python3 infra/cherry-vpn/catalogue.py` first. The destination must have
+stock for the node's current plan. This releases **both IPs and the VM** before
+recreation; capacity is not reserved. The example keeps dyn2's plan and floating
+IP option. Run the second command only after successful retirement.
+
+```sh
+ansible-playbook -i hosts --vault-password-file .ansible_pass \
+  infra/cherry-vpn/destroy.yaml -e dyn_node=dyn2 \
+  -e dyn_fallback=dyn1-vless -e dyn_fallback_node=dyn1 \
+  -e dyn_check_from_workstation=true -e vpn_node_duckdns_from_workstation=true \
+  -e '{"dyn_confirm":"destroy dyn2"}' &&
+ansible-playbook -i hosts --vault-password-file .ansible_pass \
+  infra/cherry-vpn/provision.yaml -e dyn_node=dyn2 -e dyn_region=SG-Singapore \
+  -e dyn_check_from_workstation=true -e vpn_node_duckdns_from_workstation=true \
+  -e '{"dyn_confirm":"deploy dyn2"}' \
+  -e '{"dyn_ssh_proxy_command":"nc -X connect -x 127.0.0.1:12334 %h %p"}'
+```
+
+`dyn_confirm` replaces the prompt only for the exact operation and node. It
+does not skip plan review, budget, stock or VPN checks. Omit it for interactive
+review. Do not store it in inventory. The optional SSH proxy is for this
+controller's management path; omit it for direct SSH. `dyn_check_from_workstation`
+uses the trusted profile host's `vpn-monitor` container binary, Python and curl
+for the same tests instead of testing from the controller. Temporary probe
+inputs and core are removed after the checks. This does not certify other paths.
+`vpn_node_duckdns_from_workstation=true` sends DuckDNS API requests, including
+the token, through that trusted workstation over SSH when the controller cannot
+reach DuckDNS. Both options default to local execution.
+
+If only the final DNS cleanup failed after deletion, verify the encrypted state
+is empty and the provider resources are gone. Repeat the destroy command with
+`--start-at-task 'Verify that no managed resources remain in this node state'`
+to retry just the state check, DNS cleanup and stale pin removal.
+
+On partial failure, inspect state and the portal. **Do not rerun destroy** to
+resume a deployment. Once resources exist, rerun only `provision.yaml` without
+`dyn_region`; it uses the saved inputs and existing pins. Refresh clients after
+publication. The default stays on the surviving exit.
+
+## Optional floating VPN ingress
+
+For a new dedicated VPN node, add `"floating_ingress": true` to its ignored
+`nodes/dynN/node.auto.tfvars.json` after initialization and before provisioning.
+Leave the shared `terraform.tfvars` unchanged. The per-node input is backed up
+with the encrypted state. Register `akorz-dynN` in DuckDNS first.
+
+Review `cherryservers_ip.ingress[0]` in the plan: **one additional billable IPv4**
+in the VM's project and region, not included in the compute quote. Check its
+price in the portal. A drop-in on the primary interface's active systemd-networkd
+`.network` file preserves the routed `/32` across networkd restarts, while
+`vpn-ingress.service` ensures it exists before Docker starts. Only the floating
+IP publishes VPN ports 80, 443, 8443
+and 2222. DNS and client exports use this ingress; SSH administration, host
+monitoring and expected HTTPS/STUN egress still use the primary IP. Shared
+application HTTPS mode is not supported on a floating-ingress node.
+
+This does not hide the ingress from the client's ISP. Normal node destruction
+includes the managed IP. Never retry a failed allocation before checking Cherry
+for billable addresses that did not make it into state.
+
+### Verify and refresh an existing route without rotation
+
+Check `ip -br -4 addr` and `networkctl status` on the node first. If the
+address is missing, rerun `deploy.yaml` with both inventories to persist it.
+If the guest has both addresses but traffic to the new IP never arrives,
+check the Cherry assignment and allow for propagation. To resubmit only the
+existing route (no release, purchase, or change of target):
+
+```sh
+ansible-playbook -i hosts -i infra/cherry-vpn/nodes/dyn2/private/inventory.yaml \
+  --vault-password-file .ansible_pass infra/cherry-vpn/refresh-ingress-route.yaml -e dyn_node=dyn2
+```
+
+`--check` verifies the assignment without the PUT. A successful response proves
+only that the provider accepted the route. Verify external reachability and
+run the authenticated VPN tests before publishing.
+
+### Supervised ingress rotation
+
+For an already bootstrapped, dedicated node, load both inventories and run:
+
+```sh
+ansible-playbook -i hosts -i infra/cherry-vpn/nodes/dyn2/private/inventory.yaml \
+  --vault-password-file .ansible_pass infra/cherry-vpn/rotate-ingress.yaml -e dyn_node=dyn2
+```
+
+Check the previous address, project and server ID before typing `rotate dyn2`.
+Only the ingress can be replaced; the VM and key must be no-ops. Cherry briefly
+bills two addresses while the new allocation is created before releasing the
+old one. This is **not** a zero-downtime cutover: old clients may dial a released
+address. Ansible regenerates the inventory, rebinds the services, updates DNS
+and exports the private routes. It does not publish or change the default.
+If guest configuration fails after apply, fix it with `deploy.yaml` using the
+regenerated inventory, **not** another rotation.
+
+### Find an ingress reachable directly from the workstation
+
+Use `dyn_rotation_attempts=0` to test without ordering. A positive budget tests
+the existing address first, then stops at the first successful direct SSH,
+Naïve, VLESS and UDP check with the expected exit. Only three failed HTTPS
+connections (status 000), with working guest HTTPS, DNS and workstation ping,
+permit another order. Partial success, wrong exit, UDP failure, API errors,
+probe errors and stale inventory stop the run. The controller path is not a gate.
+
+[Cherry limits floating IP orders](https://www.cherryservers.com/knowledge/docs/networking/ip-addressing/floating-ip)
+to 24 per project per rolling 24 hours. Count **all** recent orders, including
+released IPs, other nodes and portal orders. The API does not expose a remaining
+count. Supply a conservative `dyn_orders_24h` before **each** run, without
+concurrent orders. The playbook reserves four slots; do not reuse an old count.
+
+```sh
+node=dyn2
+run_node() {
+  ansible-playbook -i hosts -i "infra/cherry-vpn/nodes/$node/private/inventory.yaml" \
+    --vault-password-file .ansible_pass "infra/cherry-vpn/$1.yaml" -e dyn_node="$node" \
+    -e dyn_check_from_workstation=true -e vpn_node_duckdns_from_workstation=true "${@:2}"
+}
+# Bash. Verify only; never orders an address.
+run_node rotate-ingress -e dyn_rotation_attempts=0
+
+# Example only: four recent orders and up to three new orders. Publish only on success.
+run_node rotate-ingress -e dyn_rotation_attempts=3 -e dyn_orders_24h=4 \
+  -e "dyn_confirm='rotate $node'" && run_node publish
+```
+
+`publish.yaml` can also be run alone to retest and publish a verified export
+without changing infrastructure or the default. It checks the generated choices,
+including the workstation SSH and VLESS hops. Refresh remote profiles on devices.
+If the budget is exhausted the last IP remains attached, **not** published;
+old profiles may point to a released address. Do not retry an uncertain apply.
+
+**Partial allocation recovery:** Cherry may report an API error even when it
+attached a second address. Stop and compare the project, region, VM ID and both
+IP IDs against the encrypted state and original inventory. If `[0]` still tracks
+the original, there is exactly one confirmed new allocation on the same VM and
+no deposed resources, preserve the encrypted snapshot and original inventory.
+Use `tofu.sh --node dyn2 state mv 'cherryservers_ip.ingress[0]' 'cherryservers_ip.ingress[1]'`
+then `tofu.sh --node dyn2 import 'cherryservers_ip.ingress[0]' <new-IP-UUID>`
+and `backup-state`. Only in this reconciled state, `rotate-ingress.yaml` will
+plan **deletion of the original `[1]` only**. Never approve a new order during
+recovery. Verify the final allocation in the portal and a no-op plan.
 
 ## Provision and publish
 
@@ -60,12 +205,12 @@ The playbook:
    and verifies writable encrypted backup storage. No Hysteria Vault is needed.
 2. Restores separate administrator/probe keys. Prepares a host identity only if
    no server is tracked; retains the state-encryption passphrase.
-3. Saves and reviews a plan that permits only create/no-op for this node's VM
-   and provider SSH-key registration. Shows region/plan/price. Live price/stock
+3. Saves and reviews a plan that permits only create/no-op for this node's VM,
+   optional ingress IP and provider SSH-key registration. Shows region/plan/price. Live price/stock
    allocation checks run only for a new VM, not an existing node or deletion.
    If a tracked VM disappeared outside this workflow, unexpected recreation is
    refused; reconcile its state explicitly before requesting another allocation.
-4. Requires typing **`deploy dyn2`**; noninteractive approval fails closed.
+4. Requires **`deploy dyn2`** at the prompt or as the exact `dyn_confirm` value.
 5. Applies and backs up state even on apply failure. Pins the applied host key,
    bootstraps non-root administration, deploys SSH/Naïve/VLESS, updates only this
    node's DNS and registers `dyn2` host/container monitoring.

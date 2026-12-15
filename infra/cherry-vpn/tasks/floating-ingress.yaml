@@ -1,0 +1,84 @@
+---
+- name: Require a dedicated VPN listener and the primary IPv4 as the default source
+  ansible.builtin.assert:
+    that:
+      - not vpn_node_shared_https | default(false) | bool
+      - ansible_facts.default_ipv4.address == ansible_host
+      - vpn_node_bind_address != ansible_host
+      - vpn_node_bind_address is match('^[0-9.]+$')
+    fail_msg: Floating ingress requires dedicated VPN listeners and primary-IP management and egress.
+
+# Cherry's netplan file name need not match the live interface name. A standalone
+# ip address replace is lost when networkd restarts and drops foreign addresses.
+- name: Find the networkd configuration managing the primary interface
+  ansible.builtin.command:
+    argv: [networkctl, status, --json=short, "{{ ansible_facts.default_ipv4.interface }}"]
+  register: dyn_primary_link
+  changed_when: false
+
+- name: Require a managed primary interface before installing the address
+  ansible.builtin.assert:
+    that:
+      - (dyn_primary_link.stdout | from_json).NetworkFile is match('^/.+\.network$')
+
+- name: Persist the floating address alongside the provider configuration
+  vars:
+    dyn_network_dir: "/etc/systemd/network/{{ (dyn_primary_link.stdout | from_json).NetworkFile | basename }}.d"
+  block:
+    - name: Create the primary network drop-in directory
+      ansible.builtin.file:
+        path: "{{ dyn_network_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Add only the floating IPv4 without changing primary addresses or routes
+      ansible.builtin.copy:
+        dest: "{{ dyn_network_dir }}/90-vpn-ingress.conf"
+        mode: "0644"
+        content: |
+          [Network]
+          Address={{ vpn_node_bind_address }}/32
+      register: dyn_network_address
+
+    - name: Load the updated network definition without restarting networking
+      ansible.builtin.command: networkctl reload
+      when: dyn_network_address.changed  # noqa: no-handler -- verify live addresses before DNS or Docker
+      changed_when: true
+
+- name: Ensure the routed ingress address exists before Docker publishes ports at boot
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/vpn-ingress.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Cherry VPN floating IPv4
+      Wants=network-online.target
+      After=network-online.target
+      Before=docker.service
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/sbin/ip -4 address replace {{ vpn_node_bind_address }}/32 dev {{ ansible_facts.default_ipv4.interface }}
+
+      [Install]
+      WantedBy=multi-user.target
+  register: dyn_ingress_unit
+
+- name: Enable the floating address and repair it if absent
+  ansible.builtin.systemd_service:
+    name: vpn-ingress.service
+    daemon_reload: "{{ dyn_ingress_unit.changed }}"
+    enabled: true
+    state: "{{ 'started' if dyn_ingress_unit.changed or vpn_node_bind_address not in ansible_facts.all_ipv4_addresses else omit }}"
+
+- name: Verify the primary and floating addresses on the live interface
+  ansible.builtin.command:
+    argv: [ip, -j, -4, address, show, dev, "{{ ansible_facts.default_ipv4.interface }}"]
+  register: dyn_live_addresses
+  changed_when: false
+  until: >-
+    [ansible_host, vpn_node_bind_address] | difference(
+      dyn_live_addresses.stdout | from_json | map(attribute='addr_info') | flatten | map(attribute='local') | list
+    ) | length == 0
+  retries: 5
+  delay: 2

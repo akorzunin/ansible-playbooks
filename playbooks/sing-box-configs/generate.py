@@ -2,6 +2,7 @@
 """Render profiles from platform settings and decrypted Vault JSON on stdin."""
 import argparse
 import copy
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -38,7 +39,7 @@ def make_profile(base, connections, order, extra_outbounds=(), default_outbound=
     order = [kind for kind in order if kind in connections]
     tags = [connections[kind]["tag"] for kind in order]
     tags.extend(outbound["tag"] for outbound in extra_outbounds
-                if outbound["tag"] != "workstation-hop")
+                if outbound["tag"] not in ("workstation-hop", "workstation-vless-hop"))
     if not tags:
         raise ValueError("Profiles must contain at least one selectable connection")
     if default_outbound is not None and default_outbound not in tags:
@@ -95,8 +96,7 @@ def generate(private_dir, connections, tokens, extra_outbounds=(), default_outbo
     ):
         raise ValueError("Extra outbounds must be a list of sing-box outbound objects")
     extra_outbounds = list(extra_outbounds)
-    # Dynamic nodes publish only direct VLESS; do not recreate the retired
-    # VLESS-over-Naive trial. Static nodes retain their existing chains.
+    # Do not recreate the retired dynamic VLESS-over-Naive trial.
     if any(isinstance(o.get('tag'), str)
            and re.fullmatch(r'dyn[1-9][0-9]*-(hysteria2|vless-via-naive)', o['tag'])
            for o in extra_outbounds):
@@ -110,18 +110,24 @@ def generate(private_dir, connections, tokens, extra_outbounds=(), default_outbo
                 o["type"] == "naive" and o.get("tag") == carrier for o in extra_outbounds
             ):
                 extra_outbounds.append({**copy.deepcopy(outbound), "tag": tag + "-via-naive", "detour": carrier})
-    hops = [o for o in extra_outbounds if o.get("tag") == "workstation-hop"]
-    if hops:
-        if any(o["type"] != "ssh" for o in hops):
-            raise ValueError("workstation-hop must be an SSH outbound")
-        # Keep the intermediate hop private to chained SSH outbounds, not selectable.
+    for kind, hop in [('ssh', 'workstation-hop'), ('vless', 'workstation-vless-hop')]:
+        carriers = [o for o in extra_outbounds if o.get('tag') == hop]
+        if not carriers:
+            continue
+        if any(o['type'] != kind or 'detour' in o for o in carriers):
+            raise ValueError(f'{hop} must be a direct {kind} outbound')
         for outbound in [*connections.values(), *extra_outbounds]:
-            if (outbound["type"] == "ssh" and outbound.get("tag") != "workstation-hop"
-                    and not outbound.get("detour")):
-                chained = copy.deepcopy(outbound)
-                chained["tag"] = f"{outbound.get('tag', '')}-via-workstation"
-                chained["detour"] = "workstation-hop"
-                extra_outbounds.append(chained)
+            tag = outbound.get('tag')
+            if outbound['type'] != kind or tag == hop or 'detour' in outbound:
+                continue
+            if kind == 'vless':
+                if not isinstance(tag, str) or not re.fullmatch(r'dyn[1-9][0-9]*-vless', tag):
+                    continue
+                # These endpoints become the relay's entire forwarding allowlist.
+                if (not ipaddress.IPv4Address(outbound['server']).is_global
+                        or outbound['server_port'] != 8443):
+                    raise ValueError('Expected a public dynamic VLESS endpoint on TCP/8443')
+            extra_outbounds.append({**copy.deepcopy(outbound), 'tag': f'{tag}-via-workstation', 'detour': hop})
     tags = [o.get("tag") for o in [*connections.values(), *extra_outbounds]]
     if any(not isinstance(tag, str) or not tag for tag in tags):
         raise ValueError("Connection tags must be nonempty strings")

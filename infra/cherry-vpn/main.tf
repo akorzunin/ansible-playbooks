@@ -48,7 +48,7 @@ resource "cherryservers_ssh_key" "admin" {
   public_key = trimspace(file(pathexpand(var.ssh_public_key_path)))
 }
 
-# One disposable node only. No extra IPv4 orders, disks, backups or paid services.
+# One VM per state. The optional ingress address is billed separately.
 resource "cherryservers_server" "vpn" {
   project_id      = var.project_id
   plan            = var.plan
@@ -98,5 +98,17 @@ resource "cherryservers_server" "vpn" {
       ])
       error_message = "The selected smallest plan has no stock in this region. Do not upgrade automatically."
     }
+  }
+}
+
+resource "cherryservers_ip" "ingress" {
+  count      = var.floating_ingress ? 1 : 0
+  project_id = var.project_id
+  region     = var.region
+  target_id  = cherryservers_server.vpn.id
+
+  lifecycle {
+    # Hold the old allocation until Cherry assigns a different address.
+    create_before_destroy = true
   }
 }

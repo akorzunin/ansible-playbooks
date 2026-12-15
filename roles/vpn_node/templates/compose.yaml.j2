@@ -1,3 +1,4 @@
+{% set bind = vpn_node_bind_address ~ ':' if vpn_node_bind_address | default('') else '' %}
 services:
   naive:
     image: vpn-node-naive:2.11.7-naive2
@@ -9,8 +10,8 @@ services:
       - "127.0.0.1:8089:8080"
       - "127.0.0.1:8444:8443"
 {% else %}
-      - "80:8080"
-      - "443:8443"
+      - "{{ bind }}80:8080"
+      - "{{ bind }}443:8443"
 {% endif %}
     environment:
       XDG_DATA_HOME: /var/lib/vpn-node
@@ -40,7 +41,7 @@ services:
     user: "{{ ansible_facts.getent_passwd.vpnproxy[1] }}:{{ ansible_facts.getent_passwd.vpnproxy[2] }}"
     # Shared Caddy can pass public TCP/443 through to this unchanged backend.
     ports:
-      - "8443:8443"
+      - "{{ bind }}8443:8443"
     volumes:
       - /srv/deploy/vpn-node/vless.json:/etc/vpn/vless.json:ro
     read_only: true

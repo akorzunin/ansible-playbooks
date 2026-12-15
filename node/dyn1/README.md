@@ -1,4 +1,13 @@
-# dyn1: VPN and DWMan test
+# dyn1: VPN and stopped DWMan test fallback
+
+On 2026-12-15, `dwman-test` moved to [dyn2](../dyn2/README.md) with its URL
+unchanged. The dyn1 container is stopped. Do not start it or restore its stale
+snapshot over dyn2. Keep the shared router configuration for rollback until
+this node is retired. The workstation proxy now uses `dyn2-vless`; use the
+[dynamic lifecycle](../../infra/cherry-vpn/LIFECYCLE.md) to retire dyn1 from
+shared profiles and monitoring separately.
+
+## Historical ge2 → dyn1 migration
 
 On 2026-11-23, `dwman-test` moved from ge2 to dyn1:
 **https://test-dwman.duckdns.org** → `88.216.92.104`, backend loopback port 8088.
@@ -27,5 +36,5 @@ Cloudflare and Google, passed after activation. These are functional smoke tests
 
 Normal dynamic-node lifecycle procedures still apply; app migration does not
 replace encrypted-state recovery, verified administrator pins or lifecycle review.
-Before deleting/replacing dyn1, migrate or back up the application data and update
-its service DNS/GitHub deployment target. Do not delete the only current DB copy.
+Before deleting dyn1, verify the active instance, backup and GitHub deployment
+target on dyn2. Do not delete the only current DB copy.

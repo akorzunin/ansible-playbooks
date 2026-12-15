@@ -35,6 +35,26 @@ run "small_hourly_node" {
     )
     error_message = "The test must remain a smallest Debian 13, non-spot hourly VM without implicit reinstalls."
   }
+
+  assert {
+    condition     = length(cherryservers_ip.ingress) == 0
+    error_message = "Existing nodes must not order an IP by default."
+  }
+}
+
+run "floating_ingress" {
+  command = plan
+  variables {
+    floating_ingress = true
+  }
+  assert {
+    condition = (
+      length(cherryservers_ip.ingress) == 1 &&
+      cherryservers_ip.ingress[0].region == var.region &&
+      cherryservers_ip.ingress[0].project_id == var.project_id
+    )
+    error_message = "Allow only one ingress in the node's region and project."
+  }
 }
 
 run "pre_pinned_cloud_init" {

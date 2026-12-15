@@ -5,8 +5,12 @@ The directory name is retained from the old Pi deployment. `deploy.yaml` now tar
 Caddy uses host networking, with TCP 80/443, UDP 443 (HTTP/3), and its admin API on
 loopback port 2019. The separate `sing-box-configs` container remains on port 18085.
 
-Caddy is pinned to the Pi's version, `2.8.4-alpine`, for this migration. Upgrade it
-separately after verifying the cutover.
+The workstation uses the shared `roles/caddy/files/Dockerfile` (Caddy 2.11.4
+with caddy-l4 0.1.2). Only `relay.akorz.duckdns.org` on TCP/443 passes through
+to the workstation VLESS listener at `127.0.0.1:8443`. REALITY uses Caddy's
+`127.0.0.1:9443` TLS site for its handshake. Keep public TCP/80 for HTTP-01
+renewal; neither loopback port should have router forwards. Other HTTPS sites
+and UDP/443 stay on Caddy.
 
 ## Deployment
 
@@ -16,7 +20,9 @@ Run from the repository root:
 ansible-playbook -i hosts --vault-password-file .ansible_pass playbooks/pi-caddy/deploy.yaml
 ```
 
-The playbook validates the configuration before recreating the container. Existing
+Deploy this edge before `playbooks/sing-box-configs/deploy.yaml`. The playbook
+builds the image if missing, validates the configuration before recreating the
+container, and checks the existing profile endpoint before accepting the change. Existing
 certificate state in `caddy_data` is retained. Never commit certificate private keys
 or enrollment credentials to the repository.
 

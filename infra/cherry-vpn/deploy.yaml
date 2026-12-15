@@ -13,6 +13,7 @@
     ansible_host_key_checking: true
     vpn_node_name: "{{ dyn_name }}"
     vpn_node_domain: "{{ dyn_domain }}"
+    vpn_node_public_address: "{{ vpn_node_bind_address | default(ansible_host, true) }}"
     vpn_node_hysteria2_enabled: false
     vpn_node_client_dir: "{{ dyn_private }}"
     vpn_node_ssh_private_key_path: "{{ dyn_private }}/ssh/probe"
@@ -29,6 +30,10 @@
       ansible.builtin.include_vars:
         file: "{{ playbook_dir }}/../../node/{{ dyn_name }}/vpn.yaml"
       when: dyn_vpn_settings.stat.exists
+
+    - name: Configure the applied floating IPv4 before Docker and DNS
+      ansible.builtin.import_tasks: tasks/floating-ingress.yaml
+      when: vpn_node_bind_address | default('') | length > 0
 
     # The imported bootstrap has verified a fresh non-root connection and sudo.
     # Update the manual-access alias too, not only the disposable vpn_test inventory.

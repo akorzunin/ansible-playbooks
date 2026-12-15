@@ -59,6 +59,12 @@ variable "plan" {
   }
 }
 
+variable "floating_ingress" {
+  description = "Order one separately billed floating IPv4 for VPN ingress. Keep management and egress on the primary IPv4."
+  type        = bool
+  default     = false
+}
+
 variable "allocation_checks" {
   description = "Check live price/stock for VM creation. Lifecycle skips these for existing nodes and rejects unchecked creation."
   type        = bool

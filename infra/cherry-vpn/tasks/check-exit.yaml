@@ -1,0 +1,58 @@
+---
+- name: Test authenticated exits and VLESS UDP from the controller
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ playbook_dir }}/../../roles/vpn_node/files/check.py"
+      - --input
+      - "{{ dyn_check_input }}"
+      - --node
+      - "{{ dyn_check_node }}"
+      - --expected-ip
+      - "{{ hostvars[dyn_check_node].ansible_host }}"
+      - --udp
+  changed_when: false
+  when: not dyn_check_from_workstation | default(false) | bool
+
+- name: Test the same exits from the profile workstation in an isolated core
+  when: dyn_check_from_workstation | default(false) | bool
+  delegate_to: remote_workstation
+  vars:
+    ansible_connection: ssh
+  become: true
+  block:
+    - name: Create a private temporary directory for the probe
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: vpn-check-
+      register: dyn_probe_dir
+
+    - name: Extract the installed VPN monitor core without touching the active client
+      ansible.builtin.command:
+        argv: [docker, cp, vpn-monitor:/usr/local/bin/sing-box, "{{ dyn_probe_dir.path }}/sing-box"]
+      changed_when: false
+
+    - name: Stage only the probe input in the private directory
+      ansible.builtin.copy:
+        src: "{{ dyn_check_input }}"
+        dest: "{{ dyn_probe_dir.path }}/input.json"
+        mode: "0600"
+      no_log: true
+      diff: false
+
+    - name: Verify HTTPS, expected egress and VLESS UDP from the workstation
+      ansible.builtin.script:
+        cmd: >-
+          {{ playbook_dir | quote }}/../../roles/vpn_node/files/check.py
+          --input {{ dyn_probe_dir.path | quote }}/input.json --node {{ dyn_check_node | quote }}
+          --expected-ip {{ hostvars[dyn_check_node].ansible_host | quote }} --udp
+        executable: /usr/bin/python3
+      environment:
+        PATH: "{{ dyn_probe_dir.path }}:/usr/local/bin:/usr/bin:/bin"
+      changed_when: false
+  always:
+    - name: Remove the temporary core and private probe input
+      ansible.builtin.file:
+        path: "{{ dyn_probe_dir.path }}"
+        state: absent
+      when: dyn_probe_dir.path is defined

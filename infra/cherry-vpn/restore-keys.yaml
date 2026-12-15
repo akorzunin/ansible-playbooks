@@ -9,8 +9,18 @@
     - vars.yaml
     - "{{ playbook_dir }}/../../external_vars.yml"
   vars:
-    cherry_vpn_keys: "{{ CHERRY_VPN_SSH_KEYS | from_json }}"
+    shared_keys: "{{ CHERRY_VPN_SSH_KEYS | from_json }}"
+    # Legacy nodes retain their registered key. Newly initialized nodes own theirs.
+    cherry_vpn_keys: >-
+      {{ shared_keys | combine({'admin_private': vpn_bootstrap.admin_key.private,
+                               'admin_public': vpn_bootstrap.admin_key.public})
+         if vpn_bootstrap.admin_key is defined else shared_keys }}
   tasks:
+    - name: Load this node's administrator identity from its encrypted recovery inputs
+      ansible.builtin.include_vars:
+        file: "{{ dyn_root }}/secrets.vault.yaml"
+      no_log: true
+
     - name: Validate shared project and key material without displaying secrets
       ansible.builtin.assert:
         that:

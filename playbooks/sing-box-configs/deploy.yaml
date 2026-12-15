@@ -26,6 +26,9 @@
 - name: Configure the restricted SSH hop before publishing it
   ansible.builtin.import_playbook: workstation-hop.yaml
 
+- name: Configure the restricted VLESS hop before publishing it
+  ansible.builtin.import_playbook: workstation-vless.yaml
+
 - name: Host private profiles on the workstation
   any_errors_fatal: true
   hosts: remote_workstation
@@ -129,18 +132,10 @@
         path: "{{ router_path }}.configs-candidate"
         insertbefore: BOF
         marker: "# {mark} sing-box profile log redaction"
-        block: |
-          {
-              log {
-                  format filter {
-                      wrap json
-                      fields {
-                          request>uri delete
-                          request>headers delete
-                      }
-                  }
-              }
-          }
+        # Keep the same layer4 listener and redaction as a full edge deploy.
+        block: >-
+          {{ lookup('ansible.builtin.file', playbook_dir + '/../pi-caddy/Caddyfile').split(
+             '# BEGIN sing-box profile log redaction')[1].split('# END sing-box profile log redaction')[0] | trim }}
       changed_when: false
 
     - name: Add profile endpoint to the candidate

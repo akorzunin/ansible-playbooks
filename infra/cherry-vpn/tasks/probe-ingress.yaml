@@ -1,0 +1,54 @@
+---
+- name: Reject stale exports before testing an address
+  ansible.builtin.import_tasks: validate-export.yaml
+
+- name: Wait for the workstation resolver to return only the applied address
+  ansible.builtin.command:
+    argv: [getent, ahostsv4, "{{ dyn_domain }}"]
+  delegate_to: remote_workstation
+  become: false
+  register: dyn_ws_dns
+  changed_when: false
+  until: >-
+    dyn_ws_dns.rc == 0 and
+    dyn_ws_dns.stdout_lines | map('split') | map('first') | unique | list == [vpn_node_bind_address]
+  retries: 30
+  delay: 5
+
+- name: Require working local HTTPS before attributing failures to the direct path
+  ansible.builtin.uri:
+    url: "https://{{ dyn_domain }}/"
+    use_proxy: false
+    timeout: 15
+
+- name: Test the direct workstation path before spending another order
+  block:
+    - name: Require authenticated SSH, Naive, VLESS and UDP with the expected exit
+      ansible.builtin.import_tasks: check-exit.yaml
+
+    - name: Stop the rotation loop on success
+      ansible.builtin.set_fact:
+        dyn_ingress_healthy: true
+  rescue:
+    - name: Stop on partial connectivity, wrong egress, UDP failure or probe errors
+      ansible.builtin.assert:
+        that:
+          - ansible_failed_task.action == 'ansible.builtin.script'
+          - ansible_failed_result.rc | default(-1) == 1
+          - >-
+            ansible_failed_result.stdout_lines | default([]) | map('trim') | sort ==
+            [dyn_name ~ '-naive: HTTPS 000, expected egress FAIL',
+             dyn_name ~ '-ssh: HTTPS 000, expected egress FAIL',
+             dyn_name ~ '-vless: HTTPS 000, expected egress FAIL']
+        fail_msg: Not a complete direct-path failure. Inspect the probe before ordering another IP.
+
+    - name: Require the workstation to reach the guest before another paid rotation
+      ansible.builtin.command:
+        argv: [ping, -c, '1', -W, '3', "{{ vpn_node_bind_address }}"]
+      delegate_to: remote_workstation
+      become: false
+      changed_when: false
+
+    - name: Mark only a confirmed direct-path failure eligible for another attempt
+      ansible.builtin.set_fact:
+        dyn_ingress_healthy: false

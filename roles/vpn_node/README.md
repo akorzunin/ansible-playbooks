@@ -19,8 +19,8 @@ is separate from administrator SSH and is pinned through the authenticated admin
 connection, never by trusting a network scan. Private keys persist on the node.
 
 Naïve is TCP-only. VLESS relays UDP with XUDP; static-node profiles may also
-retain a Naïve carrier. Dynamic `dynN` nodes publish direct VLESS only, with
-Hysteria disabled. Hysteria uses native outer QUIC/UDP when enabled elsewhere. Protocol availability varies by network; a
+retain a Naïve carrier. Dynamic `dynN` nodes export direct VLESS, with a
+VLESS/REALITY workstation detour derived at publication and Hysteria disabled. Hysteria uses native outer QUIC/UDP when enabled elsewhere. Protocol availability varies by network; a
 short successful check does not establish sustained reliability or DPI resistance.
 
 ## Deploy and publish
@@ -59,9 +59,9 @@ Select one explicit target; do not use `--limit`. The playbook:
    preserving other nodes and existing enrollment tokens. The configured
    `vpn_node_default_outbound` must name a selectable node choice.
 5. Publishes through the existing `sing-box-configs` workflow. Generation derives
-   `<node>-vless-via-naive` (static nodes only) and `<node>-ssh-via-workstation`; the restricted
-   workstation SSH allowlist is updated before publication.
-6. Checks every generated node choice, including the workstation SSH hop.
+   `<node>-vless-via-naive` (static nodes only), `<node>-ssh-via-workstation` and
+   `dynN-vless-via-workstation`. Both workstation allowlists update before publication.
+6. Checks every generated node choice, including the workstation hops.
 7. When Hysteria 2 is disabled, removes its isolated Compose project, server
    configuration and stale controller trial exports only after publication and
    verification. Shared certificates and other protocol containers are preserved.

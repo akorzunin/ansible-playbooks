@@ -114,6 +114,8 @@ variable "region" { type = string }
                 state = wrapper.ROOT / 'terraform.tfstate'
                 self.assertTrue(wrapper.encrypted(state))
                 data = wrapper.bootstrap.read_vault(wrapper.ROOT / 'secrets.vault.yaml', password)
+                self.assertNotEqual(data['vpn_bootstrap']['admin_key']['public'].split()[1],
+                                    data['vpn_bootstrap']['ssh_host_key']['public'].split()[1])
                 env = {**self.env, 'TF_VAR_state_encryption_passphrase': data['vpn_bootstrap']['state_passphrase']}
                 result = wrapper.subprocess.run([executable, 'state', 'list'], env=env, check=True, capture_output=True)
                 self.assertEqual(result.stdout.strip(), b'')
@@ -170,12 +172,16 @@ variable "region" { type = string }
         self.assertIn('complete VPN deployment', result.stderr)
 
     def test_provision_checks_udp_and_never_uses_provider_profile_tags(self):
-        plays = yaml.safe_load((PROJECT / 'provision.yaml').read_text())
-        for play in (plays[4], plays[6]):
-            argv = play['tasks'][0]['ansible.builtin.command']['argv']
-            self.assertIn('--udp', argv)
-            self.assertIn('{{ dyn_name }}', argv)
-            self.assertNotIn('cherry', argv)
+        plays = yaml.safe_load((PROJECT / 'publish.yaml').read_text())
+        for check in (plays[0]['tasks'][1], plays[2]['tasks'][0]):
+            self.assertEqual(check['vars']['dyn_check_node'], '{{ dyn_name }}')
+        local, remote = yaml.safe_load((PROJECT / 'tasks/check-exit.yaml').read_text())
+        self.assertEqual(remote['vars']['ansible_connection'], 'ssh')
+        for command in (local['ansible.builtin.command']['argv'], remote['block'][-1]['ansible.builtin.script']['cmd']):
+            self.assertIn('--udp', command)
+            self.assertIn('--expected-ip', command)
+            self.assertIn('dyn_check_node', str(command))
+            self.assertNotIn('cherry', command)
         preflight = (PROJECT / 'tasks/lifecycle-preflight.yaml').read_text()
         self.assertNotIn('hysteria2.vault', preflight)
         destroy = (PROJECT / 'destroy.yaml').read_text()

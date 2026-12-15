@@ -1,0 +1,101 @@
+---
+- name: Restrict the workstation REALITY relay to dynamic VLESS exits
+  hosts: remote_workstation
+  any_errors_fatal: true
+  gather_facts: false
+  become: true
+  vars:
+    relay_dir: /srv/deploy/workstation-vless
+    relay_image: ghcr.io/sagernet/sing-box@sha256:0788ffbddab2c68a99a2dd4780bbc50902f159af6f589df3ee74a8389d278279
+    relay_outbounds: "{{ (lookup('ansible.builtin.file', playbook_dir + '/private/linux.json') | from_json).outbounds }}"
+    relay: "{{ relay_outbounds | selectattr('tag', 'equalto', 'workstation-vless-hop') | first }}"
+    relay_destinations: >-
+      {{ relay_outbounds | selectattr('type', 'equalto', 'vless') |
+         selectattr('tag', 'match', '^dyn[1-9][0-9]*-vless$') | rejectattr('detour', 'defined') | list }}
+  tasks:
+    - name: Load the relay private key only on the workstation play
+      ansible.builtin.include_vars:
+        file: secrets.vault.yaml
+      no_log: true
+
+    - name: Require the dedicated edge SNI and matching published carrier
+      ansible.builtin.assert:
+        that:
+          - relay in sing_box_secrets.extra_outbounds
+          - relay.tls.server_name == 'relay.akorz.duckdns.org'
+          - relay.server == ansible_host
+          - relay.server_port == 443
+          - relay.tls.reality.enabled
+          - workstation_reality_private_key | length == 43
+        quiet: true
+      no_log: true
+
+    # uri cannot pin a loopback destination while preserving TLS SNI and verification.
+    - name: Verify Caddy has the loopback-only REALITY handshake certificate  # noqa: command-instead-of-module
+      ansible.builtin.command:
+        cmd: >-
+          curl --noproxy '*' --resolve relay.akorz.duckdns.org:9443:127.0.0.1
+          --max-time 5 --silent --output /dev/null --write-out '%{http_code}'
+          https://relay.akorz.duckdns.org:9443/
+      register: relay_tls
+      until: relay_tls.stdout == '404'
+      retries: 10
+      delay: 3
+      changed_when: false
+
+    - name: Create private relay directory
+      ansible.builtin.file:
+        path: "{{ relay_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Validate the restricted configuration before replacing it
+      ansible.builtin.template:
+        src: templates/workstation-vless.json.j2
+        dest: "{{ relay_dir }}/config.json"
+        owner: root
+        group: root
+        mode: '0600'
+        validate: >-
+          docker run --rm --network=none --volume=%s:/etc/sing-box/config.json:ro
+          {{ relay_image }} check -c /etc/sing-box/config.json
+      register: relay_config
+      no_log: true
+      diff: false
+
+    - name: Install a dedicated loopback relay without changing the workstation client
+      ansible.builtin.copy:
+        dest: "{{ relay_dir }}/compose.yaml"
+        mode: '0600'
+        content: |
+          services:
+            relay:
+              image: {{ relay_image }}
+              command: [run, -c, /etc/sing-box/config.json]
+              network_mode: host
+              restart: unless-stopped
+              read_only: true
+              cap_drop: [ALL]
+              security_opt: [no-new-privileges:true]
+              volumes:
+                - ./config.json:/etc/sing-box/config.json:ro
+
+    - name: Activate the restricted relay including any ingress address changes
+      community.docker.docker_compose_v2:
+        project_src: "{{ relay_dir }}"
+        recreate: "{{ 'always' if relay_config.changed else 'auto' }}"
+        wait: true
+
+    - name: Verify ordinary TLS passes through the relay SNI before publication  # noqa: command-instead-of-module
+      ansible.builtin.command:
+        cmd: >-
+          curl --noproxy '*' --resolve relay.akorz.duckdns.org:443:127.0.0.1
+          --max-time 5 --silent --output /dev/null --write-out '%{http_code}'
+          https://relay.akorz.duckdns.org/
+      register: relay_ready
+      until: relay_ready.stdout == '404'
+      retries: 5
+      delay: 1
+      changed_when: false

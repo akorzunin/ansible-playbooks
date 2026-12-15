@@ -20,7 +20,7 @@ def managed_tags(node):
     if not re.fullmatch(r'[a-z][a-z0-9-]{0,62}', node):
         raise ValueError('Invalid node name')
     return {node + '-' + kind for kind in
-            ('ssh', 'naive', 'vless', 'hysteria2', 'vless-via-naive', 'ssh-via-workstation')}
+            ('ssh', 'naive', 'vless', 'hysteria2', 'vless-via-naive', 'ssh-via-workstation', 'vless-via-workstation')}
 
 
 def merge(data, node, outbounds, default=None):
@@ -34,7 +34,9 @@ def merge(data, node, outbounds, default=None):
     if any(o['tag'] != node + '-' + o['type'] for o in outbounds):
         raise ValueError('Connection types and tags disagree')
     derived = {node + '-ssh-via-workstation'}
-    if not dynamic:
+    if dynamic:
+        derived.add(node + '-vless-via-workstation')
+    else:
         derived.add(node + '-vless-via-naive')
     if default is not None and default not in tags | derived:
         raise ValueError('Default must belong to this node')

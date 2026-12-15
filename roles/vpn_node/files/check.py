@@ -148,7 +148,7 @@ def main():
         parser.error(f'Client export not found: {args.input}; complete VPN deployment before running checks')
     outbounds = connections(json.loads(args.input.read_text()), args.node)
     managed = {args.node + '-' + kind for kind in
-               ('ssh', 'naive', 'vless', 'hysteria2', 'vless-via-naive', 'ssh-via-workstation')}
+               ('ssh', 'naive', 'vless', 'hysteria2', 'vless-via-naive', 'ssh-via-workstation', 'vless-via-workstation')}
     routes = [o['tag'] for o in outbounds if o['tag'] in managed]
     if not routes:
         parser.error('No node connections to check')

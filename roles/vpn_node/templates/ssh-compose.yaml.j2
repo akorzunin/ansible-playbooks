@@ -4,7 +4,7 @@ services:
     restart: unless-stopped
     user: "{{ ansible_facts.getent_passwd.vpnproxy[1] }}:{{ ansible_facts.getent_passwd.vpnproxy[2] }}"
     ports:
-      - "{{ vpn_node_ssh_port }}:2222"
+      - "{{ vpn_node_bind_address ~ ':' if vpn_node_bind_address | default('') else '' }}{{ vpn_node_ssh_port }}:2222"
     volumes:
       - /srv/deploy/vpn-ssh/sshd_config:/etc/vpn/sshd_config:ro
       - /srv/deploy/vpn-ssh/authorized_keys:/etc/vpn/authorized_keys:ro

@@ -50,12 +50,17 @@
     validate_certs: true
     timeout: 30
     status_code: 200
-  delegate_to: localhost
+  delegate_to: "{{ 'remote_workstation' if vpn_node_duckdns_from_workstation | default(false) | bool else 'localhost' }}"
+  vars:
+    ansible_connection: "{{ 'ssh' if vpn_node_duckdns_from_workstation | default(false) | bool else 'local' }}"
   become: false
   when:
     - vpn_node_domain.endswith('.duckdns.org')
     - vpn_node_duckdns_token | length > 0
   register: vpn_node_duckdns_result
+  until: vpn_node_duckdns_result.status | default(0) == 200
+  retries: 3
+  delay: 5
   failed_when: false
   changed_when: >-
     vpn_node_duckdns_result.status | default(0) == 200 and

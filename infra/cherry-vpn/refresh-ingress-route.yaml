@@ -1,0 +1,63 @@
+---
+# Reassert an existing Cherry route only. Never detach, allocate or move an IP.
+- name: Refresh the existing floating route to the same primary address
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  vars_files: [vars.yaml]
+  vars:
+    dyn_project: "{{ (lookup('ansible.builtin.file', dyn_root ~ '/project.auto.tfvars.json') | from_json).project_id }}"
+    dyn_server: "{{ hostvars[dyn_name] }}"
+    dyn_token: >-
+      {{ (lookup('ansible.builtin.env', 'CHERRY_API_KEY') or
+          lookup('ansible.builtin.file', playbook_dir ~ '/cherry-token.vault')) | trim }}
+    dyn_route: "{{ dyn_ips.json | selectattr('address', 'equalto', dyn_server.vpn_node_bind_address) | first }}"
+  tasks:
+    - name: Require an explicitly selected applied floating-IP inventory
+      ansible.builtin.assert:
+        that:
+          - dyn_node is defined
+          - dyn_name is match('^dyn[1-9][0-9]*$')
+          - groups.get('vpn_test', []) == [dyn_name]
+          - dyn_server.vpn_node_bind_address | default('') | length > 0
+          - dyn_server.provider_server_id | int > 0
+          - dyn_project | int > 0
+
+    - name: Read current allocations in the selected project
+      ansible.builtin.uri:
+        url: "https://api.cherryservers.com/v1/projects/{{ dyn_project | int }}/ips"
+        headers:
+          Authorization: "Bearer {{ dyn_token }}"
+        follow_redirects: none
+      register: dyn_ips
+      no_log: true
+      check_mode: false
+
+    - name: Refuse any change of allocation, server, project or destination
+      ansible.builtin.assert:
+        that:
+          - dyn_route.type == 'floating-ip'
+          - dyn_route.project.id | int == dyn_project | int
+          - dyn_route.targeted_to.id | string == dyn_server.provider_server_id | string
+          - dyn_route.routed_to.type == 'primary-ip'
+          - dyn_route.routed_to.address == dyn_server.ansible_host
+          - dyn_route.routed_to.assigned_to.id | string == dyn_server.provider_server_id | string
+
+    - name: Resubmit the existing primary IPv4 UUID without detaching the IP
+      ansible.builtin.uri:
+        url: "https://api.cherryservers.com/v1/ips/{{ dyn_route.id }}"
+        method: PUT
+        headers:
+          Authorization: "Bearer {{ dyn_token }}"
+        follow_redirects: none
+        body_format: json
+        body:
+          routed_to: "{{ dyn_route.routed_to.id }}"
+      register: dyn_refreshed
+      no_log: true
+      changed_when: true
+      failed_when: >-
+        dyn_refreshed.status != 200 or dyn_refreshed.json.id != dyn_route.id or
+        dyn_refreshed.json.routed_to.id != dyn_route.routed_to.id

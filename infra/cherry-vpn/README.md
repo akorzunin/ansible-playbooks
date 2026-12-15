@@ -6,7 +6,8 @@ and `dynN-*` client choices. Cherry is the current provisioning adapter; the
 shared [`vpn_node` role](../../roles/vpn_node/README.md) is provider-independent.
 The directory and API token keep their provider names deliberately.
 
-See **[LIFECYCLE.md](LIFECYCLE.md)** for creation, deletion and migration.
+See **[LIFECYCLE.md](LIFECYCLE.md)** for creation, deletion, migration and
+[optional floating IPv4 ingress](LIFECYCLE.md#optional-floating-vpn-ingress).
 This change does not alter the running dyn1 connection or publish profiles.
 Historical measurements are in [VLESS-REVIEW.md](VLESS-REVIEW.md); they are not
 live account status or a guarantee of Discord voice connectivity.
@@ -17,7 +18,8 @@ live account status or a guarantee of Discord voice connectivity.
 - Restricted forwarding SSH container (`dynN-ssh`, TCP/2222).
 - Naïve over verified HTTPS (`dynN-naive`, TCP/443).
 - VLESS/REALITY with Vision and XUDP (`dynN-vless`, TCP/8443).
-- Optional derived `dynN-ssh-via-workstation` when the shared hop is present.
+- Derived `dynN-ssh-via-workstation` and `dynN-vless-via-workstation` when their
+  respective SSH and VLESS/REALITY carriers are present.
 - No dynamic Hysteria or VLESS-over-Naïve choices. A supervised deployment stops
   an old `vpn-hysteria2` Compose project and removes its configuration. Reusable
   role support for other setups is unchanged.
@@ -69,8 +71,9 @@ state between nodes or initialize a node whose state was lost.
 OpenTofu state/plans enforce PBKDF2/AES-GCM encryption. Each node's
 `secrets.vault.yaml` holds its bootstrap passphrase and pinned host identity.
 The shared root Vault also holds VPN credentials; new nodes reuse those VPN
-credentials but get independent state passphrases and host keys. Administrator
-and restricted probe keys remain separate. Inventory pins come from **applied**
+credentials but get independent state passphrases, host keys and administrator
+keys. Cherry rejects duplicate SSH registrations. Legacy nodes without a Vault
+`admin_key` keep their shared administrator key. The restricted probe key remains separate. Inventory pins come from **applied**
 cloud-init in encrypted state, never an unauthenticated network scan.
 
 Use one active controller at a time. Local locks do not provide distributed

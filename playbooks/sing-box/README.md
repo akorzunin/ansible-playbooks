@@ -3,14 +3,14 @@
 Replaces V2RayA and its obsolete NT1 SSH tunnel with the pinned sing-box 1.14.4
 container, following the migration in `../aurora-devops/playbooks/sing-box/`.
 All proxy traffic uses the selected direct VLESS outbound, defaulting to
-**`dyn1-vless`**, with no other proxy or unproxied fallback.
-Migrate the shared profile tags first; this repository change does not switch the
-currently running `cherry-vless` connection. Use a supervised maintenance window.
+**`dyn2-vless`**, with no other proxy or unproxied fallback.
+Redeploy after rotating dyn2's floating address: the proxy uses a snapshot of
+its outbound, not the published remote profiles.
 No TUN, host routing changes, panel, host networking or NET_ADMIN are needed.
 
 ## Credentials
 
-The playbook selects exactly one direct VLESS outbound tagged `dyn1-vless` from
+The playbook selects exactly one direct VLESS outbound tagged `dyn2-vless` from
 `sing_box_secrets.extra_outbounds` in
 `playbooks/sing-box-configs/secrets.vault.yaml`. UUID, server, TLS/Reality and flow
 settings are reused unchanged. No credentials need copying into `external_vars.yml`.
@@ -34,7 +34,7 @@ host (or group), explicitly override `sing_box_hosts`:
 ```sh
 ansible-playbook -i hosts --vault-password-file .ansible_pass \
   playbooks/sing-box/deploy.yaml -e sing_box_hosts=other_host \
-  -e sing_box_outbound_tag=dyn1-vless
+  -e sing_box_outbound_tag=dyn2-vless
 ```
 
 Other hosts need Docker with Compose, Docker access for `ansible_user`, sudo to
@@ -65,8 +65,9 @@ the deploying user's numeric UID/GID with a read-only filesystem.
 
 - HTTP/SOCKS mixed proxy: `127.0.0.1:20171` from the workstation.
 - Existing app containers: **`http://host.docker.internal:20171`**, unchanged.
-- Containers on `v2raya-proxy`: `http://sing-box:20171` or the compatibility alias
-  `http://v2raya:20171`.
+- Containers on the external `outbound-proxy` network: `http://proxy:20171`.
+  Move any clients using the old `v2raya-proxy` network and `v2raya` alias before
+  cutover. Retain that network until the new proxy passes verification.
 - Dedicated SOCKS listener: port `20170`, preserving the live workstation listener.
 
 Unlike Aurora's loopback-only publish, both ports remain published on host
@@ -80,7 +81,15 @@ This deployment does not modify the controller's native sing-box service, TUN,
 remote-profile subscription or the profile publisher. Published platform defaults
 remain independent of this deployment's selected outbound.
 
-## Cherry cutover (2026-11-16)
+## dyn2 cutover (2026-12-15)
+
+The workstation switched from `cherry-vless` (dyn1) to `dyn2-vless`. HTTPS
+through both host listeners and an HTTP request via `proxy:20171` from another
+container returned dyn2's primary egress IP. The old network had no other
+members and was removed after verification. Recreate it with `docker network
+create v2raya-proxy` before restoring a Compose backup that references it.
+
+## Historical Cherry cutover (2026-11-16)
 
 Deployed `cherry-vless` to `remote_workstation`, replacing its live `ge2-vless`
 configuration. The deployment HTTPS gate passed; subsequent certificate-validated

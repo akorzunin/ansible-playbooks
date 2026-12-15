@@ -31,17 +31,16 @@ systemd reloads from revoking access without restarting the Docker daemon.
 
 ## Workstation proxy
 
-[sing-box with `cherry-vless`](playbooks/sing-box/README.md) replaces the blocked
-NT1/V2RayA proxy, preserving port `20171` for existing app containers and clients.
+[sing-box with `dyn2-vless`](playbooks/sing-box/README.md) serves existing clients
+on port `20171` and provides `http://proxy:20171` on the `outbound-proxy` network.
 
 ## Budget VPN experiment
 
 See [the Cherry Servers/OpenTofu trial guide](infra/cherry-vpn/README.md) for
 credential setup, price guardrails, a disposable SSH proxy and regional probes.
 The original Cherry VM `dyn1` was destroyed on 2026-11-01; a replacement is
-now active. Published profiles and the workstation proxy default to `cherry-vless`.
-Cherry SSH, Naïve, Hysteria 2, VLESS-via-Naïve and SSH-via-workstation remain
-selectable. GE2 is blocked: its host monitoring and VPN probes are retired, and
+now active. Published profiles have a separate default from the workstation proxy.
+GE2 is blocked: its host monitoring and VPN probes are retired, and
 all GE2 routes plus `aurora-vless` are removed from generated profiles.
 Private URLs/tokens are unchanged; refresh enrolled clients. The reusable
 [`vpn_node` role](roles/vpn_node/README.md) remains available for verified nodes.
@@ -50,9 +49,8 @@ See the [dynamic-node guide](infra/cherry-vpn/README.md) and
 The updated **[Ansible lifecycle](infra/cherry-vpn/LIFECYCLE.md)** supports
 `-e dyn_node=dyn1` / `dyn2` / etc., isolated state and optional region selection.
 It publishes provider-independent `dynN-*` choices without Hysteria or
-VLESS-over-Naïve, and checks direct VLESS UDP/STUN. Existing live `cherry-*`
-configurations are not changed by this repository update; migrate dyn1 in a
-supervised window. Destruction requires an explicit surviving exit, not GE2.
+VLESS-over-Naïve, and checks direct VLESS UDP/STUN. Destruction requires an
+explicit surviving exit, not GE2.
 
 ## Setup
 

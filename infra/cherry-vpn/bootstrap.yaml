@@ -124,6 +124,7 @@
         dyn_admin_verified: false
         dyn_vpn_deployed: false
         ansible_python_interpreter: /usr/bin/python3
+        vpn_node_bind_address: "{{ vpn_node_bind_address | default('') }}"
         vpn_node_domain: "{{ vpn_node_domain | default(omit) }}"
         vpn_node_reality_server_name: "{{ vpn_node_reality_server_name | default(omit) }}"
 

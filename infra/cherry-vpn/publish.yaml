@@ -1,0 +1,52 @@
+---
+- name: Verify the dynamic node before registering it alongside existing exits
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  vars_files: [vars.yaml]
+  tasks:
+    - name: Reject stale exports before testing and registration
+      ansible.builtin.import_tasks: tasks/validate-export.yaml
+
+    - name: Test isolated authenticated exits and VLESS UDP without switching the active client
+      ansible.builtin.import_tasks: tasks/check-exit.yaml
+      vars:
+        dyn_check_node: "{{ dyn_name }}"
+        dyn_check_input: "{{ dyn_private }}/{{ dyn_name }}-outbounds.json"
+
+    - name: Register only this node while preserving unrelated exits and enrollment tokens
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/../../playbooks/sing-box-configs/register-node.py"
+          - --node
+          - "{{ dyn_name }}"
+          - --outbounds-file
+          - "{{ dyn_private }}/{{ dyn_name }}-outbounds.json"
+          - --migrate-cherry
+      register: dyn_registration
+      changed_when: "'source updated' in dyn_registration.stdout"
+      no_log: true
+
+- name: Publish tested dynamic choices with unchanged enrollment URLs
+  ansible.builtin.import_playbook: ../../playbooks/sing-box-configs/deploy.yaml
+
+- name: Verify all published dynamic choices
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  vars_files: [vars.yaml]
+  tasks:
+    - name: Test generated choices including VLESS UDP and the workstation SSH hop
+      ansible.builtin.import_tasks: tasks/check-exit.yaml
+      vars:
+        dyn_check_node: "{{ dyn_name }}"
+        dyn_check_input: "{{ playbook_dir }}/../../playbooks/sing-box-configs/private/linux.json"
+
+    - name: Explain the client refresh boundary
+      ansible.builtin.debug:
+        msg: "{{ dyn_name }} is published as {{ dyn_name }}-*; refresh your remote profile. No active client was switched."

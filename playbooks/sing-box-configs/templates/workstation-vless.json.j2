@@ -1,0 +1,26 @@
+{% set rules = [] %}
+{% if relay_destinations %}
+{% set _ = rules.append({
+    'network': 'tcp', 'port': 8443,
+    'ip_cidr': relay_destinations | map(attribute='server') | map('regex_replace', '$', '/32') | list,
+    'action': 'route', 'outbound': 'exit'
+}) %}
+{% endif %}
+{{ {
+    'log': {'level': 'warn'},
+    'inbounds': [{
+        'type': 'vless', 'listen': '127.0.0.1', 'listen_port': 8443,
+        'users': [{'uuid': relay.uuid, 'flow': relay.flow}],
+        'tls': {
+            'enabled': true, 'server_name': relay.tls.server_name,
+            'reality': {
+                'enabled': true,
+                'handshake': {'server': '127.0.0.1', 'server_port': 9443},
+                'private_key': workstation_reality_private_key,
+                'short_id': [relay.tls.reality.short_id]
+            }
+        }
+    }],
+    'outbounds': [{'type': 'direct', 'tag': 'exit'}],
+    'route': {'rules': rules + [{'action': 'reject'}]}
+} | to_nice_json }}

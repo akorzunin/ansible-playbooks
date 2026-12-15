@@ -57,8 +57,9 @@
     that: >-
       dyn_tracked_resources.stdout_lines |
       reject('match', '^data\.') |
-      difference(['cherryservers_server.vpn', 'cherryservers_ssh_key.admin']) | length == 0
-    fail_msg: This entry point manages only the selected dynamic VM and its SSH registration.
+      difference(['cherryservers_server.vpn', 'cherryservers_ssh_key.admin', 'cherryservers_ip.ingress[0]'] +
+                 (['cherryservers_ip.ingress[1]'] if dyn_operation | default('') == 'rotate' else [])) | length == 0
+    fail_msg: Only the selected VM, its SSH registration and one optional ingress IP are permitted.
 
 - name: Verify encrypted recovery storage is writable before any apply
   ansible.builtin.command:

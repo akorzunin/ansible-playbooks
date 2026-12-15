@@ -1,0 +1,66 @@
+---
+# Ansible expands an include loop before executing its tasks. Recheck the result
+# inside each iteration, before planning or spending on another allocation.
+- name: Replace one ingress only if the previous probe did not pass
+  when: not dyn_ingress_healthy | default(false) | bool
+  block:
+    - name: Review and apply a single encrypted rotation plan on the controller
+      delegate_to: localhost
+      become: false
+      block:
+        - name: Review only a create-before-delete ingress replacement
+          ansible.builtin.import_tasks: lifecycle-plan.yaml
+
+        - name: Remember only the approved previous address for guest cleanup
+          ansible.builtin.set_fact:
+            dyn_previous_ip: >-
+              {{ (dyn_plan_review.stdout | from_json).resources |
+                 selectattr('previous_ipv4', 'defined') | map(attribute='previous_ipv4') | first }}
+
+        - name: Reject stale inventory before applying the plan
+          ansible.builtin.assert:
+            that:
+              - dyn_previous_ip == hostvars[dyn_name].vpn_node_bind_address
+              - >-
+                ((dyn_plan_review.stdout | from_json).resources | selectattr('hostname', 'defined') |
+                 first).id | string == hostvars[dyn_name].provider_server_id | string
+
+        - name: Apply only the reviewed replacement and back up encrypted state
+          ansible.builtin.import_tasks: lifecycle-apply.yaml
+
+        - name: Regenerate the pinned inventory from the applied allocation
+          ansible.builtin.command:
+            argv: [bash, "{{ playbook_dir }}/tofu.sh", --node, "{{ dyn_name }}", inventory]
+          changed_when: true
+
+    - name: Use the new address without changing the SSH destination
+      vars:
+        dyn_applied: "{{ (lookup('ansible.builtin.file', dyn_private ~ '/inventory.yaml') | from_json).all.children.vpn_test.hosts[dyn_name] }}"
+      block:
+        - name: Require a distinct replacement address on this node
+          ansible.builtin.assert:
+            that:
+              - dyn_applied.provider_server_id == provider_server_id
+              - dyn_applied.ansible_host == ansible_host
+              - dyn_applied.vpn_node_bind_address not in [ansible_host, dyn_previous_ip]
+
+        - name: Use the applied address for guest configuration and the next review
+          ansible.builtin.set_fact:
+            vpn_node_bind_address: "{{ dyn_applied.vpn_node_bind_address }}"
+
+    - name: Persist and attach the new floating address
+      ansible.builtin.import_tasks: floating-ingress.yaml
+
+    - name: Remove only the released address if networkd did not already remove it
+      ansible.builtin.command:
+        argv: [ip, -4, address, del, "{{ dyn_previous_ip }}/32", dev, "{{ ansible_facts.default_ipv4.interface }}"]
+      when: dyn_previous_ip in (dyn_live_addresses.stdout | from_json | map(attribute='addr_info') | flatten | map(attribute='local') | list)
+      changed_when: true
+
+    - name: Rebind existing VPN services and export updated client routes
+      ansible.builtin.include_role:
+        name: vpn_node
+
+    - name: Verify the new ingress before considering any further order
+      ansible.builtin.include_tasks: probe-ingress.yaml
+      when: dyn_rotation_attempts is defined

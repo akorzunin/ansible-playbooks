@@ -1,7 +1,6 @@
 services:
   caddy:
-    # Match the Pi during migration; upgrade Caddy separately after cutover.
-    image: caddy:2.8.4-alpine
+    image: caddy-l4-nt1:2.11.4
     container_name: caddy
     restart: unless-stopped
     network_mode: host

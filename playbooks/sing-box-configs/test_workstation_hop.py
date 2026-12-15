@@ -1,10 +1,12 @@
-"""Keep the publish-time SSH policy aligned with Cherry's generated profiles."""
+"""Keep workstation forwarding policies aligned with generated profiles."""
 import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
+from jinja2 import Environment
 from jinja2.nativetypes import NativeEnvironment
 import yaml
 
@@ -12,6 +14,30 @@ import generate
 
 
 class WorkstationHopTests(unittest.TestCase):
+    def test_reality_relay_allows_only_direct_dynamic_endpoints_and_denies_by_default(self):
+        play = yaml.safe_load((generate.ROOT / 'workstation-vless.yaml').read_text())[0]
+        env = NativeEnvironment()
+        env.tests['match'] = lambda value, pattern: re.match(pattern, value)
+        select = env.from_string(play['vars']['relay_destinations'])
+        renderer = Environment()
+        renderer.filters.update(to_nice_json=json.dumps, regex_replace=lambda s, p, v: re.sub(p, v, s))
+        template = renderer.from_string((generate.ROOT / 'templates/workstation-vless.json.j2').read_text())
+        relay = {'uuid': 'fixture', 'flow': 'xtls-rprx-vision',
+                 'tls': {'server_name': 'relay.akorz.duckdns.org', 'reality': {'short_id': 'abcd'}}}
+        ignored = [{'tag': 'dyn1-ssh', 'type': 'ssh'}, {'tag': 'ge2-vless', 'type': 'vless'},
+                   {'tag': 'workstation-vless-hop', 'type': 'vless'},
+                   {'tag': 'dyn2-vless', 'type': 'vless', 'detour': 'other'}]
+        for address in ('192.0.2.1', '192.0.2.2', None):
+            exits = [{'tag': 'dyn1-vless', 'type': 'vless', 'server': address}] if address else []
+            config = json.loads(template.render(relay=relay, workstation_reality_private_key='fixture',
+                                relay_destinations=select.render(relay_outbounds=ignored + exits)))
+            inbound, = config['inbounds']
+            self.assertEqual((inbound['listen'], inbound['listen_port']), ('127.0.0.1', 8443))
+            self.assertEqual(inbound['tls']['reality']['handshake'], {'server': '127.0.0.1', 'server_port': 9443})
+            allow = [{'network': 'tcp', 'port': 8443, 'ip_cidr': [address + '/32'],
+                      'action': 'route', 'outbound': 'exit'}] if address else []
+            self.assertEqual(config['route']['rules'], allow + [{'action': 'reject'}])
+
     def test_no_ssh_exits_denies_forwarding_and_removes_key(self):
         play = yaml.safe_load((Path(__file__).with_name("workstation-hop.yaml")).read_text())[0]
         environment = NativeEnvironment()

@@ -80,17 +80,18 @@ additional people. Treat enrollment/import links as passwords, not public links.
 ## Connections and routing
 
 All profiles use `secrets.vault.yaml`, an Ansible Vault-encrypted file tracked in
-Git. `sing_box_secrets.connections` is empty; Cherry and the
-workstation hop are stored in `sing_box_secrets.extra_outbounds`. The Vault also
+Git. `sing_box_secrets.connections` is empty; dynamic nodes and the
+workstation hops are stored in `sing_box_secrets.extra_outbounds`. The Vault also
 stores the existing platform tokens in `sing_box_secrets.tokens` and the shared
 selector default in `sing_box_secrets.default_outbound`. No controller-local
 outbound files are needed, and a fresh controller never generates replacement tokens.
 
 - Manual selection only through `proxy`; Auto/URLTest is removed because successful
   probes did not reliably predict usable connections on mobile networks.
-- All platforms default to `cherry-vless`; GE2, Aurora and nt1 routes are retired.
-- `workstation-hop` is an internal transport, not a selectable exit. Its restricted
-  allowlist permits only Cherry's tunnel SSH port, generating `cherry-ssh-via-workstation`.
+- All platforms default to `dyn1-vless`.
+- `workstation-hop` and `workstation-vless-hop` are internal transports, not
+  selectable exits. Select `dynN-ssh-via-workstation` or `dynN-vless-via-workstation`
+  to use the corresponding [workstation hop](#workstation-hops).
 - Manual changes interrupt existing connections. Selector choices are not persisted
   by the core cache; restarting may restore the platform default.
 - Proxied TCP and UDP follow the selected protocol. UDP/443 is no longer rejected.
@@ -229,6 +230,25 @@ also derives `<node>-vless-via-naive` with identical credentials and a Naïve
 Removing either connection removes the derived choice; update `default_outbound` too if it names that chain. Generated tags must be unique. The
 carrier only needs TCP CONNECT, not native UDP support.
 
+### Workstation hops
+
+`workstation-vless-hop` in Vault's `extra_outbounds` is a hidden VLESS/REALITY
+carrier. Generation derives `dynN-vless-via-workstation` from each direct dynamic
+VLESS exit, preserving its REALITY keys, Vision and XUDP. Clients establish the
+inner session with the exit, not with an SSH server. The selector default and
+existing SSH choices are independent of this route.
+
+Deploy [workstation Caddy](../pi-caddy/README.md) first. Publication runs
+`workstation-vless.yaml` to update a separate `/srv/deploy/workstation-vless`
+container, not the active workstation client. Only the relay SNI is passed
+through on TCP/443. The server private key (`workstation_reality_private_key`)
+stays outside the client inputs. Keep the matching UUID, short ID and public key
+in the carrier. Authenticated forwarding allows only the generated dynamic IPv4
+addresses on TCP/8443, rejecting everything if none remain. After replacing an
+ingress, republish and refresh clients; check the full chain with `check.py --udp`
+using the node's egress IP, which may differ from its ingress. A valid TLS
+certificate on the workstation alone does not prove exit connectivity.
+
 The Vault also contains a pinned `workstation-hop` SSH outbound in `extra_outbounds`.
 When it is present, generation clones each non-detoured SSH exit (including nodes
 supplied through `--extra-outbounds-file`) as `<tag>-via-workstation`, preserving
@@ -239,8 +259,7 @@ tags. Removing `workstation-hop` removes the generated chained options.
 The workstation's `sing-box-hop` account must allow each destination in **both**
 its `authorized_keys` `permitopen` options and its sshd `Match User` `PermitOpen`.
 `workstation-hop.yaml`, included by the publish playbook, configures both allowlists
-from the validated generated Linux profile's direct SSH exits (currently Cherry
-TCP/2222). With no SSH exits, it removes the authorized key and sets `PermitOpen none`. It uses the existing `workstation-hop` outbound and
+from the validated generated Linux profile's direct SSH exits. With no SSH exits, it removes the authorized key and sets `PermitOpen none`. It uses the existing `workstation-hop` outbound and
 `workstation_ssh_public_key` in Vault, with a dedicated forwarding-only account:
 no shell, commands, PTY, agent/X11/Unix-socket or reverse forwarding. The complete
 sshd configuration is validated before reload. Generate profiles before running
@@ -321,7 +340,7 @@ Naïve-enabled sing-box 1.14+ core, and provide:
   (mode 0600), `--vault-password-file /secure/path`, or `--ask-vault-pass`.
 
 Do **not** commit the Vault password, plaintext credentials, or `private/`.
-`secrets.vault.yaml` contains encrypted JSON (valid YAML). Its credentials and
+`secrets.vault.yaml` contains encrypted YAML. Its credentials and
 platform tokens are shared deployment state; editing it changes all future
 publishes. Use a trusted editor without plaintext swap/backup files:
 
@@ -345,8 +364,8 @@ ansible-playbook -i hosts --vault-password-file .ansible_pass \
 ```
 
 This generates and validates all three profiles on the controller, configures the
-restricted workstation SSH hop, publishes profiles atomically on the workstation,
-validates static hosting, adds/reloads the Pi route,
+restricted workstation SSH and VLESS hops, publishes profiles atomically on the workstation,
+validates static hosting, updates the workstation HTTPS route,
 and verifies all HTTPS URLs **without an HTTP proxy**. Existing clients fetch the
 new contents on their next update; they do not need to be re-enrolled.
 

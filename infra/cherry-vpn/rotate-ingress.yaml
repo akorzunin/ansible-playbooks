@@ -1,0 +1,96 @@
+---
+- name: Review the selected floating-IP node and order budget
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  vars_files: [vars.yaml]
+  vars:
+    dyn_operation: rotate
+  tasks:
+    - name: Require an explicitly selected and bootstrapped floating-IP node
+      ansible.builtin.assert:
+        that:
+          - dyn_node is defined
+          - groups.get('vpn_test', []) == [dyn_name]
+          - hostvars[dyn_name].ansible_user == 'vpnadmin'
+          - hostvars[dyn_name].vpn_node_bind_address | default('') | length > 0
+
+    - name: Verify state and back up recovery inputs
+      ansible.builtin.import_tasks: tasks/lifecycle-preflight.yaml
+
+    - name: Require a recent project order count and leave four orders in reserve
+      ansible.builtin.assert:
+        that:
+          - dyn_rotation_attempts | string is match('^(0|[1-9][0-9]*)$')
+          - dyn_rotation_attempts | int == 0 or dyn_orders_24h | default('') | string is match('^[0-9]+$')
+          - dyn_rotation_attempts | int == 0 or dyn_orders_24h | int + dyn_rotation_attempts | int <= 20
+          - dyn_rotation_attempts | int == 0 or dyn_confirm | default('') == 'rotate ' ~ dyn_name
+          - "'cherryservers_ip.ingress[1]' not in dyn_tracked_resources.stdout_lines"
+          - dyn_check_from_workstation | default(true) | bool
+        fail_msg: >-
+          Use dyn_rotation_attempts=0 for verification only. Ordering requires dyn_orders_24h,
+          exact dyn_confirm and no pending recovery. Reserve four of Cherry's 24 orders.
+      when: dyn_rotation_attempts is defined
+
+    - name: Verify primary-IP management access before releasing the old address
+      ansible.builtin.command: ip -j -4 address show
+      delegate_to: "{{ dyn_name }}"
+      vars:
+        ansible_connection: ssh
+        ansible_host_key_checking: true
+      become: true
+      become_flags: -n
+      register: dyn_addresses
+      changed_when: false
+      failed_when: >-
+        dyn_addresses.rc != 0 or hostvars[dyn_name].ansible_host not in
+        (dyn_addresses.stdout | from_json | map(attribute='addr_info') | flatten | map(attribute='local') | list)
+
+- name: Replace only the floating IP and verify direct workstation access
+  hosts: vpn_test
+  become: true
+  become_flags: -n
+  any_errors_fatal: true
+  vars_files: [vars.yaml]
+  vars:
+    ansible_host_key_checking: true
+    dyn_operation: rotate
+    dyn_tracked_resources: "{{ hostvars.localhost.dyn_tracked_resources }}"
+    dyn_check_from_workstation: true
+    dyn_check_node: "{{ dyn_name }}"
+    dyn_check_input: "{{ dyn_private }}/{{ dyn_name }}-outbounds.json"
+    vpn_node_name: "{{ dyn_name }}"
+    vpn_node_domain: "{{ dyn_domain }}"
+    vpn_node_public_address: "{{ vpn_node_bind_address }}"
+    vpn_node_hysteria2_enabled: false
+    vpn_node_client_dir: "{{ dyn_private }}"
+    vpn_node_ssh_private_key_path: "{{ dyn_private }}/ssh/probe"
+    vpn_node_ssh_public_key_path: "{{ dyn_private }}/ssh/probe.pub"
+  tasks:
+    - name: Load the shared VPN and DuckDNS credentials without exposing them
+      ansible.builtin.include_vars:
+        file: "{{ item }}"
+      loop:
+        - "{{ playbook_dir }}/../../external_vars.yml"
+        - "{{ playbook_dir }}/secrets.vault.yaml"
+      no_log: true
+
+    - name: Keep a working address rather than ordering another one
+      ansible.builtin.include_tasks: tasks/probe-ingress.yaml
+      when: dyn_rotation_attempts is defined
+
+    - name: Rotate within the approved budget until direct workstation tests pass
+      ansible.builtin.include_tasks: tasks/rotate-once.yaml
+      loop: "{{ range(1, (dyn_rotation_attempts | default(1) | int) + 1) | list }}"
+      loop_control:
+        loop_var: dyn_attempt
+      when: not dyn_ingress_healthy | default(false) | bool
+
+    - name: Report exhaustion without publishing a failing address
+      ansible.builtin.assert:
+        that: dyn_ingress_healthy | bool
+        fail_msg: "Stopped at the approved budget. {{ vpn_node_bind_address }} is still attached but failed direct workstation tests."
+        success_msg: "Direct workstation access verified for {{ dyn_name }} on {{ vpn_node_bind_address }}."
+      when: dyn_rotation_attempts is defined

@@ -19,7 +19,7 @@ IMAGE = COMPOSE["services"]["sing-box"]["image"]
 def vless():
     # Synthetic credentials and public test key, never real Vault inputs.
     return {
-        "type": "vless", "tag": "cherry-vless", "server": "example.com",
+        "type": "vless", "tag": "dyn2-vless", "server": "example.com",
         "server_port": 443, "uuid": "00000000-0000-4000-8000-000000000001",
         "flow": "xtls-rprx-vision",
         "tls": {"enabled": True, "server_name": "example.com",
@@ -43,7 +43,7 @@ class ConfigurationTests(unittest.TestCase):
         config = json.loads(render(outbound))
         self.assertEqual(config["outbounds"], [outbound])
         self.assertEqual(config["route"], {
-            "final": "cherry-vless", "default_domain_resolver": "local"})
+            "final": "dyn2-vless", "default_domain_resolver": "local"})
         self.assertNotIn("insecure", config["outbounds"][0]["tls"])
         self.assertNotIn("experimental", config)
 
@@ -65,7 +65,8 @@ class ConfigurationTests(unittest.TestCase):
         service = COMPOSE["services"]["sing-box"]
         self.assertIn("@sha256:", service["image"])
         self.assertEqual(service["ports"], ["20171:20171", "20170:20170"])
-        self.assertEqual(service["networks"]["v2raya-proxy"]["aliases"], ["v2raya"])
+        self.assertEqual(service["networks"], {"outbound-proxy": {"aliases": ["proxy"]}})
+        self.assertEqual(COMPOSE["networks"], {"outbound-proxy": {"external": True}})
         self.assertEqual(service["volumes"], ["./config.json:/etc/sing-box/config.json:ro"])
         self.assertTrue(service["read_only"])
         self.assertEqual(service["cap_drop"], ["ALL"])
@@ -79,7 +80,7 @@ class MigrationSafeguardTests(unittest.TestCase):
         hosts = env.from_string(PLAY["hosts"])
         self.assertEqual(hosts.render(), "remote_workstation")
         self.assertEqual(hosts.render(sing_box_hosts="other_host"), "other_host")
-        self.assertEqual(PLAY["vars"]["sing_box_outbound_tag"], "dyn1-vless")
+        self.assertEqual(PLAY["vars"]["sing_box_outbound_tag"], "dyn2-vless")
         credentials = PLAY["pre_tasks"][1]
         self.assertEqual(credentials["ansible.builtin.include_vars"]["file"],
                          "../sing-box-configs/secrets.vault.yaml")
@@ -99,10 +100,11 @@ class MigrationSafeguardTests(unittest.TestCase):
         env = jinja2.Environment(undefined=jinja2.StrictUndefined)
         select = env.compile_expression(PLAY["vars"]["sing_box_outbounds"].strip()[2:-2])
         outbound = vless()
-        selected = select(sing_box_outbound_tag="cherry-vless", sing_box_secrets={"extra_outbounds": [
-            {**outbound, "tag": "aurora-vless"},
+        default = PLAY["vars"]["sing_box_outbound_tag"]
+        selected = select(sing_box_outbound_tag=default, sing_box_secrets={"extra_outbounds": [
+            {**outbound, "tag": "dyn1-vless"},
             {**outbound, "tag": "ge2-vless"},
-            {"type": "naive", "tag": "cherry-naive"},
+            {"type": "naive", "tag": "dyn2-naive"},
             outbound,
         ]})
         self.assertEqual(selected, [outbound])
@@ -115,10 +117,10 @@ class MigrationSafeguardTests(unittest.TestCase):
                   PLAY["pre_tasks"][2]["ansible.builtin.assert"]["that"]]
         outbound = vless()
         for candidates in ([], [outbound, outbound],
-                           [{**outbound, "detour": "cherry-naive"}],
+                           [{**outbound, "detour": "dyn2-naive"}],
                            [{**outbound, "type": "naive"}]):
             with self.subTest(candidates=candidates):
-                selected = select(sing_box_outbound_tag="cherry-vless",
+                selected = select(sing_box_outbound_tag=outbound["tag"],
                                   sing_box_secrets={"extra_outbounds": candidates})
                 self.assertFalse(all(check(sing_box_outbounds=selected) for check in checks))
 

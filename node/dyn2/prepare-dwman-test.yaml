@@ -1,0 +1,60 @@
+---
+# Run DWMan's deploy/prepare-https.yml first to stage Compose and the site.
+- name: Serve DWMan on dyn2 without taking over the floating VPN address
+  hosts: dyn2
+  become: true
+  vars:
+    caddy_dir: /srv/deploy/caddy
+  tasks:
+    - name: Check where the VPN publishes HTTPS
+      ansible.builtin.command:
+        cmd: docker compose port naive 8443
+        chdir: /srv/deploy/vpn-node
+      register: vpn_https
+      changed_when: false
+      check_mode: false
+
+    - name: Require the primary management IP and a separate VPN listener
+      ansible.builtin.assert:
+        that:
+          - ansible_host == ansible_facts.default_ipv4.address
+          - vpn_https.stdout.split(':')[0] in ansible_facts.all_ipv4_addresses
+          - vpn_https.stdout != ansible_host ~ ':443'
+          - vpn_https.stdout.endswith(':443')
+
+    - name: Bind both HTTP and HTTPS to the primary address only
+      ansible.builtin.copy:
+        dest: "{{ caddy_dir }}/config/Caddyfile"
+        mode: "0644"
+        content: |
+          {
+              default_bind {{ ansible_host }}
+              auto_https disable_redirects
+          }
+
+          # An automatically generated redirect listener can claim wildcard :80.
+          http://test-dwman.duckdns.org {
+              redir https://test-dwman.duckdns.org{uri} permanent
+          }
+
+          import /etc/caddy/sites/dwman-test.caddy
+      notify: Reload Caddy
+
+    - name: Validate the router with the staged DWMan site
+      ansible.builtin.command:
+        cmd: docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+        chdir: "{{ caddy_dir }}"
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Start the primary address HTTPS proxy
+      community.docker.docker_compose_v2:
+        project_src: "{{ caddy_dir }}"
+        state: present
+
+  handlers:
+    - name: Reload Caddy
+      ansible.builtin.command:
+        cmd: docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+        chdir: "{{ caddy_dir }}"
+      changed_when: true

@@ -39,13 +39,13 @@ def write_vault(path, password_file, data):
             temporary_path.unlink(missing_ok=True)
 
 
-def host_key():
+def host_key(comment="vpn-dynamic-host"):
     # ssh-keygen needs a file: its temporary private key is mode 0600 inside a
     # mode-0700 directory, removed immediately. Only Vault ciphertext persists.
     with tempfile.TemporaryDirectory(prefix="vpn-host-key-") as directory:
         path = Path(directory) / "host"
         subprocess.run(
-            ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "vpn-dynamic-host", "-f", str(path)],
+            ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", str(path)],
             check=True, capture_output=True,
         )
         return {"private": path.read_text(), "public": path.with_suffix(".pub").read_text().strip()}

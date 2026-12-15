@@ -27,10 +27,9 @@ services:
         max-size: 10m
         max-file: "3"
     networks:
-      v2raya-proxy:
-        aliases: [v2raya]
+      outbound-proxy:
+        aliases: [proxy]
 
 networks:
-  v2raya-proxy:
+  outbound-proxy:
     external: true
-    name: v2raya-proxy

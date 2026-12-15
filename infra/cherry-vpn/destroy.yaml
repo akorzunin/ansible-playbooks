@@ -61,18 +61,10 @@
   vars_files: [vars.yaml]
   tasks:
     - name: Verify the surviving exits without reconfiguring them
-      ansible.builtin.command:
-        argv:
-          - python3
-          - "{{ playbook_dir }}/../../roles/vpn_node/files/check.py"
-          - --input
-          - "{{ playbook_dir }}/../../playbooks/sing-box-configs/private/linux.json"
-          - --node
-          - "{{ dyn_fallback_node }}"
-          - --expected-ip
-          - "{{ hostvars[dyn_fallback_node].ansible_host }}"
-          - --udp
-      changed_when: false
+      ansible.builtin.import_tasks: tasks/check-exit.yaml
+      vars:
+        dyn_check_node: "{{ dyn_fallback_node }}"
+        dyn_check_input: "{{ playbook_dir }}/../../playbooks/sing-box-configs/private/linux.json"
 
     - name: Remove only lifecycle-managed blocks for the selected dynamic node
       ansible.builtin.blockinfile:
@@ -132,8 +124,13 @@
         follow_redirects: none
         validate_certs: true
         timeout: 30
+      delegate_to: "{{ 'remote_workstation' if vpn_node_duckdns_from_workstation | default(false) | bool else 'localhost' }}"
+      vars:
+        ansible_connection: "{{ 'ssh' if vpn_node_duckdns_from_workstation | default(false) | bool else 'local' }}"
       register: dyn_dns_clear
-      failed_when: dyn_dns_clear.status != 200 or dyn_dns_clear.content | trim != 'OK'
+      until: dyn_dns_clear.status | default(0) == 200 and dyn_dns_clear.content | default('') | trim == 'OK'
+      retries: 3
+      delay: 5
       changed_when: true
       no_log: true
 

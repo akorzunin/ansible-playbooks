@@ -19,6 +19,8 @@ import uuid
 PROJECT = Path(__file__).resolve().parent
 ROOT = PROJECT
 NODE = "dyn1"
+INGRESS = "cherryservers_ip.ingress[0]"
+PREVIOUS_INGRESS = "cherryservers_ip.ingress[1]"
 PASSWORD = PROJECT.parent.parent / ".ansible_pass"
 spec = importlib.util.spec_from_file_location("bootstrap", ROOT / "prepare-bootstrap.py")
 bootstrap = importlib.util.module_from_spec(spec)
@@ -218,6 +220,11 @@ def inventory(executable, env, data, proxy_command=None):
     if len(addresses) != 1 or not ipaddress.IPv4Address(addresses[0]).is_global:
         raise ValueError("Expected one public primary IPv4")
     address = addresses[0]
+    ingress = next((r['values'] for r in resources if r['address'] == INGRESS), None)
+    if ingress is not None:
+        if (ingress['target_id'] != str(server['id']) or ingress['address_family'] != 4
+                or not ipaddress.IPv4Address(ingress['address']).is_global or ingress['address'] == address):
+            raise ValueError('Expected a separate public ingress IPv4 attached to this server')
     directory = ROOT / "private"
     directory.mkdir(mode=0o700, exist_ok=True)
     user = "root"
@@ -239,9 +246,12 @@ def inventory(executable, env, data, proxy_command=None):
         "ansible_ssh_private_key_file": str(directory / "ssh/admin"),
         "ansible_ssh_common_args": "-o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o UserKnownHostsFile=" + str(directory / "known_hosts"),
     }
+    if ingress is not None:
+        host['vpn_node_bind_address'] = ingress['address']
     if proxy_command:
         host["ansible_ssh_common_args"] += " -o " + shlex.quote("ProxyCommand=" + proxy_command)
-    private_write(directory / "known_hosts", f"{address},akorz-{NODE}.duckdns.org {public}\n")
+    admin_hosts = address if ingress else f"{address},akorz-{NODE}.duckdns.org"
+    private_write(directory / "known_hosts", f"{admin_hosts} {public}\n")
     private_write(inventory_path, json.dumps({"all": {"children": {"vpn_test": {"hosts": {NODE: host}}}}}, indent=2) + "\n")
     print(f"Pinned applied server {server['id']} at {address}: {bootstrap.fingerprint(public)}")
     print("Private inventory and strict known_hosts written; no network scan was trusted.")
@@ -250,21 +260,44 @@ def inventory(executable, env, data, proxy_command=None):
 
 def review_plan(plan, operation):
     """Fail closed on replacements/unrelated resources; return only non-secret review fields."""
-    if (operation not in {"deploy", "destroy"} or plan.get("errored")
+    if (operation not in {"deploy", "destroy", "rotate"} or plan.get("errored")
             or plan.get("complete") is False or plan.get("deferred_changes")):
         raise ValueError("Invalid lifecycle plan")
-    allowed = {"cherryservers_server.vpn", "cherryservers_ssh_key.admin"}
+    allowed = {"cherryservers_server.vpn", "cherryservers_ssh_key.admin", INGRESS}
+    # Recovery only: after an API error an operator may have imported a confirmed
+    # new allocation at [0] and moved the original to [1]. Never order a third IP.
+    recovering = operation == 'rotate' and any(r['address'] == PREVIOUS_INGRESS for r in plan.get('resource_changes', []))
+    if recovering:
+        allowed.add(PREVIOUS_INGRESS)
     resources = []
     for resource in plan.get("resource_changes", []):
         if resource.get("mode") == "data":
             continue
         change = resource["change"]
         actions = change["actions"]
-        expected = "create" if operation == "deploy" else "delete"
-        if resource["address"] not in allowed or actions not in (["no-op"], [expected]) or change.get("importing"):
-            raise ValueError("Lifecycle refuses replacements, updates, imports and unrelated resources")
-        values = change.get("after") if operation == "deploy" else change.get("before")
-        values = values or {}
+        address = resource['address']
+        if address not in allowed or change.get('importing') or resource.get('deposed'):
+            raise ValueError('Lifecycle refuses imports, deposed and unrelated resources')
+        allowed.remove(address)
+        details = {}
+        values = change.get('before' if actions == ['delete'] else 'after') or {}
+        if operation == 'rotate':
+            retiring = PREVIOUS_INGRESS if recovering else INGRESS
+            expected = ['delete'] if recovering else ['create', 'delete']
+            if actions != (expected if address == retiring else ['no-op']):
+                raise ValueError('Rotation can only replace the ingress or finish its verified cleanup')
+            if address == retiring:
+                before = change['before']
+                if (before.get('type') != 'floating-ip' or not ipaddress.IPv4Address(before['address']).is_global
+                        or any(before[k] != values[k] for k in ('project_id', 'region', 'target_id'))):
+                    raise ValueError('Refusing to move an IP between servers or projects')
+                details['previous_ipv4'] = before['address']
+            if recovering and address == INGRESS:
+                if values.get('type') != 'floating-ip' or not ipaddress.IPv4Address(values['address']).is_global:
+                    raise ValueError('Expected an imported public floating IP')
+                details['current_ipv4'] = values['address']
+        elif actions not in (['no-op'], ['create' if operation == 'deploy' else 'delete']):
+            raise ValueError('Lifecycle refuses replacements, updates and wrong-direction actions')
         if resource['address'] == 'cherryservers_server.vpn':
             if actions == ['create'] and plan.get('variables', {}).get('allocation_checks', {}).get('value') is not True:
                 raise ValueError('VM creation requires allocation checks; reconcile missing/deleted state before retrying')
@@ -272,10 +305,27 @@ def review_plan(plan, operation):
             if values.get('hostname') not in expected_names:
                 raise ValueError('Planned server identity does not match the selected dynamic node')
         resources.append({
-            "address": resource["address"], "actions": actions,
-            **{key: values[key] for key in ("id", "hostname", "project_id", "plan", "region", "image", "cycle") if key in values},
+            "address": address, "actions": actions, **details,
+            **{key: values[key] for key in ("id", "hostname", "project_id", "plan", "region", "image", "cycle", "target_id") if key in values},
         })
-    if operation == "deploy" and not any(r["address"] == "cherryservers_server.vpn" for r in resources):
+    server = next((r for r in resources if r['address'] == 'cherryservers_server.vpn'), None)
+    ingress = next((r for r in resources if r['address'] == INGRESS), None)
+    requested = plan.get('variables', {}).get('floating_ingress', {}).get('value') is True
+    if operation == 'rotate' and (allowed or not requested or not server.get('id')):
+        raise ValueError('Rotation requires an existing VM, SSH registration and one managed floating IP')
+    if recovering:
+        old = next(r for r in resources if r['address'] == PREVIOUS_INGRESS)
+        if (old['id'] == ingress['id'] or old['previous_ipv4'] == ingress['current_ipv4']
+                or any(old[k] != ingress[k] for k in ('project_id', 'region', 'target_id'))):
+            raise ValueError('Recovery requires distinct allocations on the same VM')
+    if operation == 'deploy' and (ingress is not None) != requested:
+        raise ValueError('Floating IP plan does not match explicit opt-in')
+    if ingress is not None:
+        if not server or any(ingress[key] != server[key] for key in ('project_id', 'region')):
+            raise ValueError('Floating IP must belong to this node project and region')
+        if server.get('id') and ingress.get('target_id') != str(server['id']):
+            raise ValueError('Floating IP must target this node')
+    if operation == "deploy" and not server:
         raise ValueError("Deployment must contain the dedicated server")
     quote = plan.get("output_changes", {}).get("hourly_quote", {}).get("after") or {}
     return {"resources": resources, "catalogue_quote": {
@@ -321,7 +371,9 @@ def initialize_node(executable, env, region=None):
     if region:
         inputs['region'] = region
     private_write(ROOT / 'node.auto.tfvars.json', json.dumps(inputs))
-    data = {'state_passphrase': secrets.token_urlsafe(48), 'ssh_host_key': bootstrap.host_key()}
+    # Cherry rejects duplicate public keys across registrations, even with different names.
+    data = {'state_passphrase': secrets.token_urlsafe(48), 'ssh_host_key': bootstrap.host_key(),
+            'admin_key': bootstrap.host_key(f'{NODE}-admin')}
     bootstrap.write_vault(ROOT / 'secrets.vault.yaml', PASSWORD, {'vpn_bootstrap': data})
     env['TF_VAR_state_encryption_passphrase'] = data['state_passphrase']
     env['TF_VAR_ssh_host_key'] = json.dumps(data['ssh_host_key'])
@@ -378,7 +430,7 @@ def main(args):
         raise ValueError("Install OpenTofu first")
     if command == "review-plan":
         if len(args) != 3:
-            raise ValueError("Usage: review-plan deploy|destroy saved-plan")
+            raise ValueError("Usage: review-plan deploy|destroy|rotate saved-plan")
         plan = json.loads(subprocess.run(
             [executable, "show", "-json", args[2]], env=env, check=True, capture_output=True,
         ).stdout)

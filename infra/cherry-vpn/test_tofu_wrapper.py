@@ -172,6 +172,28 @@ class VaultWrapperTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(known.read_bytes(), before)
 
+    def test_floating_ingress_does_not_change_management_or_pin_a_different_server(self):
+        data = self.encrypt_bootstrap()
+        cloud = {'ssh_keys': {'ed25519_public': data['ssh_host_key']['public']}}
+        server = {'id': '123', 'user_data': base64.b64encode(('#cloud-config\n' + json.dumps(cloud)).encode()).decode(),
+                  'ip_addresses': [{'type': 'primary-ip', 'address_family': 4, 'address': '8.8.8.8'}]}
+        ip = {'address_family': 4, 'address': '1.1.1.1', 'target_id': '123'}
+        resources = [{'address': 'cherryservers_server.vpn', 'values': server},
+                     {'address': 'cherryservers_ip.ingress[0]', 'values': ip}]
+        state = {'values': {'root_module': {'resources': resources}}}
+        self.env['TEST_APPLIED_STATE'] = json.dumps(state)
+        result = self.invoke(args=['inventory'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        inventory = json.loads((self.project / 'private/inventory.yaml').read_text())
+        host = inventory['all']['children']['vpn_test']['hosts']['dyn1']
+        self.assertEqual(host['ansible_host'], '8.8.8.8')
+        self.assertEqual(host['vpn_node_bind_address'], '1.1.1.1')
+        self.assertNotIn('duckdns', (self.project / 'private/known_hosts').read_text())
+        for field, value in [('target_id', '456'), ('address', '127.0.0.1'), ('address', '8.8.8.8')]:
+            resources[1]['values'] = {**ip, field: value}
+            self.env['TEST_APPLIED_STATE'] = json.dumps(state)
+            self.assertNotEqual(self.invoke(args=['inventory']).returncode, 0)
+
     def test_vendored_providers_keep_init_offline_and_explicit_dirs_win(self):
         result = self.invoke(args=["init", "-backend=false"])
         self.assertEqual(result.returncode, 0, result.stderr)

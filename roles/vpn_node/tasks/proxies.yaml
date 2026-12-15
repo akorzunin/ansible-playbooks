@@ -184,7 +184,7 @@
 
 - name: Wait for both public TLS listeners
   ansible.builtin.wait_for:
-    host: 127.0.0.1
+    host: "{{ vpn_node_bind_address | default('127.0.0.1', true) }}"
     port: "{{ item }}"
     timeout: 60
   loop: "{{ [8444, 8443] if vpn_node_shared_https | bool else [443, 8443] }}"

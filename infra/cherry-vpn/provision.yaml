@@ -10,6 +10,26 @@
     - name: Check the controller and existing encrypted state
       ansible.builtin.import_tasks: tasks/lifecycle-preflight.yaml
 
+    - name: Select a new region only for an empty additional node
+      when: dyn_region is defined
+      vars:
+        dyn_inputs_path: "{{ dyn_root }}/node.auto.tfvars.json"
+        dyn_inputs: "{{ lookup('ansible.builtin.file', dyn_inputs_path) | from_json }}"
+      block:
+        - name: Refuse to retarget an existing allocation or the shared inputs
+          ansible.builtin.assert:
+            that:
+              - dyn_name != 'dyn1'
+              - dyn_tracked_resources.stdout_lines | reject('match', '^data\\.') | list | length == 0
+              - dyn_inputs.node_name == dyn_name
+              - dyn_region is match('^[A-Z]{2}-[A-Za-z]+$')
+
+        - name: Persist the selected region without changing the plan or floating IP option
+          ansible.builtin.copy:
+            content: "{{ dyn_inputs | combine({'region': dyn_region}) | to_nice_json }}\n"
+            dest: "{{ dyn_inputs_path }}"
+            mode: "0600"
+
 - name: Restore the existing administrator and tunnel keys
   ansible.builtin.import_playbook: restore-keys.yaml
 
@@ -37,7 +57,9 @@
 
     - name: Generate strict SSH pins and inventory from applied state
       ansible.builtin.command:
-        argv: [bash, "{{ playbook_dir }}/tofu.sh", --node, "{{ dyn_name }}", inventory]
+        argv: >-
+          {{ ['bash', playbook_dir ~ '/tofu.sh', '--node', dyn_name, 'inventory'] +
+             (['--proxy-command', dyn_ssh_proxy_command] if dyn_ssh_proxy_command is defined else []) }}
       changed_when: true
 
     - name: Load the generated isolated inventory
@@ -52,6 +74,7 @@
         name: "{{ dyn_name }}"
         groups: vpn_test
         ansible_host: "{{ dyn_host.ansible_host }}"
+        vpn_node_bind_address: "{{ dyn_host.vpn_node_bind_address | default('') }}"
         ansible_user: "{{ dyn_host.ansible_user }}"
         ansible_python_interpreter: /usr/bin/python3
         ansible_ssh_private_key_file: "{{ dyn_host.ansible_ssh_private_key_file }}"
@@ -62,67 +85,5 @@
 - name: Bootstrap administration and configure VPN services and monitoring
   ansible.builtin.import_playbook: deploy.yaml
 
-- name: Verify the dynamic node before registering it alongside existing exits
-  hosts: localhost
-  connection: local
-  gather_facts: false
-  become: false
-  any_errors_fatal: true
-  vars_files: [vars.yaml]
-  tasks:
-    - name: Test isolated authenticated exits and VLESS UDP without switching the active client
-      ansible.builtin.command:
-        argv:
-          - python3
-          - "{{ playbook_dir }}/../../roles/vpn_node/files/check.py"
-          - --input
-          - "{{ dyn_private }}/{{ dyn_name }}-outbounds.json"
-          - --node
-          - "{{ dyn_name }}"
-          - --expected-ip
-          - "{{ hostvars[dyn_name].ansible_host }}"
-          - --udp
-      changed_when: false
-
-    - name: Register only this node while preserving unrelated exits and enrollment tokens
-      ansible.builtin.command:
-        argv:
-          - python3
-          - "{{ playbook_dir }}/../../playbooks/sing-box-configs/register-node.py"
-          - --node
-          - "{{ dyn_name }}"
-          - --outbounds-file
-          - "{{ dyn_private }}/{{ dyn_name }}-outbounds.json"
-          - --migrate-cherry
-      register: dyn_registration
-      changed_when: "'source updated' in dyn_registration.stdout"
-      no_log: true
-
-- name: Publish tested dynamic choices with unchanged enrollment URLs
-  ansible.builtin.import_playbook: ../../playbooks/sing-box-configs/deploy.yaml
-
-- name: Verify all published dynamic choices
-  hosts: localhost
-  connection: local
-  gather_facts: false
-  become: false
-  any_errors_fatal: true
-  vars_files: [vars.yaml]
-  tasks:
-    - name: Test generated choices including VLESS UDP and the workstation SSH hop
-      ansible.builtin.command:
-        argv:
-          - python3
-          - "{{ playbook_dir }}/../../roles/vpn_node/files/check.py"
-          - --input
-          - "{{ playbook_dir }}/../../playbooks/sing-box-configs/private/linux.json"
-          - --node
-          - "{{ dyn_name }}"
-          - --expected-ip
-          - "{{ hostvars[dyn_name].ansible_host }}"
-          - --udp
-      changed_when: false
-
-    - name: Explain the client refresh boundary
-      ansible.builtin.debug:
-        msg: "{{ dyn_name }} is published as {{ dyn_name }}-*; refresh your remote profile. No active client was switched."
+- name: Test, publish and verify the applied exit
+  ansible.builtin.import_playbook: publish.yaml

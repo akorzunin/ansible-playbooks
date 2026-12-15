@@ -36,6 +36,73 @@ class PlanReviewTests(unittest.TestCase):
                 self.assertEqual(summary['catalogue_quote']['currency'], 'EUR')
         self.assertEqual(wrapper.review_plan({}, 'destroy')['resources'], [])
 
+    def test_one_optional_floating_ip_requires_explicit_opt_in_and_matching_server(self):
+        plan = self.plan(['no-op'])
+        plan['resource_changes'][0]['change']['after']['id'] = '123'
+        ip = {'project_id': 123, 'target_id': '123', 'region': 'NL-Amsterdam'}
+        plan['resource_changes'].append({'address': 'cherryservers_ip.ingress[0]', 'mode': 'managed',
+                                         'change': {'actions': ['create'], 'after': ip}})
+        with self.assertRaises(ValueError):
+            wrapper.review_plan(plan, 'deploy')
+        plan['variables']['floating_ingress'] = {'value': True}
+        self.assertEqual(len(wrapper.review_plan(plan, 'deploy')['resources']), 2)
+        for key in ('target_id', 'project_id', 'region'):
+            bad = copy.deepcopy(plan)
+            bad['resource_changes'][1]['change']['after'][key] = 'other'
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                wrapper.review_plan(bad, 'deploy')
+        plan['resource_changes'][1]['address'] = 'cherryservers_ip.ingress[1]'
+        with self.assertRaises(ValueError):
+            wrapper.review_plan(plan, 'deploy')
+
+    def test_rotation_only_replaces_the_attached_ip_create_first(self):
+        plan = self.plan(['no-op'])
+        plan['variables']['floating_ingress'] = {'value': True}
+        plan['resource_changes'][0]['change']['after']['id'] = '123'
+        target = {'project_id': 123, 'target_id': '123', 'region': 'NL-Amsterdam'}
+        plan['resource_changes'].extend([
+            {'address': 'cherryservers_ssh_key.admin', 'change': {'actions': ['no-op']}},
+            {'address': wrapper.INGRESS, 'change': {'actions': ['create', 'delete'], 'after': target,
+             'before': {**target, 'type': 'floating-ip', 'address': '1.1.1.1'}}},
+        ])
+        self.assertEqual(wrapper.review_plan(plan, 'rotate')['resources'][-1]['previous_ipv4'], '1.1.1.1')
+        for operation in ('deploy', 'destroy'):
+            with self.assertRaises(ValueError):
+                wrapper.review_plan(plan, operation)
+        for idx, actions in [(0, ['create', 'delete']), (1, ['delete']), (2, ['delete', 'create']), (2, ['no-op'])]:
+            bad = copy.deepcopy(plan)
+            bad['resource_changes'][idx]['change']['actions'] = actions
+            with self.assertRaises(ValueError):
+                wrapper.review_plan(bad, 'rotate')
+        plan['resource_changes'][-1]['change']['before']['target_id'] = '456'
+        with self.assertRaises(ValueError):
+            wrapper.review_plan(plan, 'rotate')
+        plan['resource_changes'].pop()
+        with self.assertRaises(ValueError):
+            wrapper.review_plan(plan, 'rotate')
+
+    def test_reconciled_rotation_can_only_release_the_old_allocation(self):
+        plan = self.plan(['no-op'])
+        plan['variables']['floating_ingress'] = {'value': True}
+        plan['resource_changes'][0]['change']['after']['id'] = '123'
+        target = {'project_id': 123, 'target_id': '123', 'region': 'NL-Amsterdam', 'type': 'floating-ip'}
+        new = {**target, 'address': '8.8.8.8', 'id': 'new'}
+        old = {**target, 'address': '1.1.1.1', 'id': 'old'}
+        plan['resource_changes'].extend([
+            {'address': 'cherryservers_ssh_key.admin', 'change': {'actions': ['no-op']}},
+            {'address': wrapper.INGRESS, 'change': {'actions': ['no-op'], 'after': new}},
+            {'address': wrapper.PREVIOUS_INGRESS, 'change': {'actions': ['delete'], 'before': old}},
+        ])
+        self.assertEqual(wrapper.review_plan(plan, 'rotate')['resources'][-1]['previous_ipv4'], '1.1.1.1')
+        for field in ('target_id', 'project_id', 'region', 'address', 'id'):
+            bad = copy.deepcopy(plan)
+            bad['resource_changes'][-1]['change']['before'][field] = new[field] if field in ('address', 'id') else 'other'
+            with self.assertRaises(ValueError):
+                wrapper.review_plan(bad, 'rotate')
+        plan['resource_changes'][-2]['change']['actions'] = ['create', 'delete']
+        with self.assertRaises(ValueError):
+            wrapper.review_plan(plan, 'rotate')
+
     def test_creation_requires_allocation_checks_but_noop_and_destroy_do_not(self):
         for value in (False, None, 'true'):
             plan = self.plan(['create'])
@@ -90,20 +157,91 @@ class LifecycleOrderingTests(unittest.TestCase):
         self.assertIn('not in dyn_tracked_resources.stdout_lines', provision[0]['when'])
         self.assertEqual(provision[1]['ansible.builtin.import_tasks'], 'tasks/lifecycle-plan.yaml')
         self.assertEqual(provision[2]['ansible.builtin.import_tasks'], 'tasks/lifecycle-apply.yaml')
-        checks = plays[4]['tasks']
-        self.assertTrue(checks[0]['ansible.builtin.command']['argv'][1].endswith('/check.py'))
-        self.assertNotIn('--default', checks[1]['ansible.builtin.command']['argv'])
-        self.assertTrue(plays[5]['ansible.builtin.import_playbook'].endswith('/sing-box-configs/deploy.yaml'))
+        self.assertEqual(plays[4]['ansible.builtin.import_playbook'], 'publish.yaml')
+        publish = yaml.safe_load((PROJECT / 'publish.yaml').read_text())
+        checks = publish[0]['tasks']
+        self.assertEqual(checks[0]['ansible.builtin.import_tasks'], 'tasks/validate-export.yaml')
+        self.assertEqual(checks[1]['ansible.builtin.import_tasks'], 'tasks/check-exit.yaml')
+        self.assertEqual(publish[2]['tasks'][0]['ansible.builtin.import_tasks'], 'tasks/check-exit.yaml')
+        self.assertNotIn('--default', checks[2]['ansible.builtin.command']['argv'])
+        self.assertTrue(publish[1]['ansible.builtin.import_playbook'].endswith('/sing-box-configs/deploy.yaml'))
 
     def test_destroy_retires_profiles_and_monitoring_before_apply(self):
         plays = yaml.safe_load((PROJECT / 'destroy.yaml').read_text())
         self.assert_fatal_phases(PROJECT / 'destroy.yaml')
         self.assertIn('--remove', plays[2]['tasks'][1]['ansible.builtin.command']['argv'])
         self.assertTrue(plays[3]['ansible.builtin.import_playbook'].endswith('/sing-box-configs/deploy.yaml'))
+        self.assertEqual(plays[4]['tasks'][0]['ansible.builtin.import_tasks'], 'tasks/check-exit.yaml')
         self.assertTrue(plays[5]['ansible.builtin.import_playbook'].endswith('/ws-logs/deploy.yml'))
         self.assertEqual(plays[6]['tasks'][0]['ansible.builtin.import_tasks'], 'tasks/lifecycle-apply.yaml')
         apply = yaml.safe_load((PROJECT / 'tasks/lifecycle-apply.yaml').read_text())[0]
         self.assertIn('backup-state', apply['always'][0]['ansible.builtin.command']['argv'])
+
+    @unittest.skipUnless(shutil.which('ansible-playbook'), 'Ansible required')
+    def test_rotation_budget_and_early_stop_without_provider_access(self):
+        # Exercise Ansible's actual include loop: all iterations can be queued before the first succeeds.
+        guard, rotate = yaml.safe_load((PROJECT / 'rotate-ingress.yaml').read_text())
+        once = yaml.safe_load((PROJECT / 'tasks/rotate-once.yaml').read_text())
+        probe = yaml.safe_load((PROJECT / 'tasks/probe-ingress.yaml').read_text())[-1]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'ansible.cfg').write_text('[defaults]\n')
+            (root / 'tasks').mkdir()
+            (root / 'test.sh').write_text('''#!/bin/sh
+if [ "$1" -ge "$2" ]; then exit 0; fi
+for tag in ssh naive vless; do
+    echo "dyn2-$tag: HTTPS 000, expected egress FAIL"
+done
+if [ "$2" = 9 ]; then echo 'unexpected error'; fi
+exit 1
+''')
+            probe['block'][0] = {'ansible.builtin.script': 'test.sh {{ orders | default(0) }} {{ works_at }}'}
+            del probe['rescue'][1]  # No network ping in offline tests.
+            (root / 'tasks/probe-ingress.yaml').write_text(yaml.safe_dump([probe]))
+            once[0]['block'] = [{'ansible.builtin.set_fact': {'orders': '{{ dyn_attempt }}'}},
+                                {'ansible.builtin.include_tasks': 'probe-ingress.yaml'}]
+            (root / 'tasks/rotate-once.yaml').write_text(yaml.safe_dump(once))
+            play = {'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
+                    'vars': {'dyn_name': 'dyn2', 'vpn_node_bind_address': '192.0.2.1', 'dyn_confirm': 'rotate dyn2',
+                             'dyn_tracked_resources': {'stdout_lines': []}, 'dyn_rotation_attempts': 3},
+                    'tasks': [guard['tasks'][2], *rotate['tasks'][1:-1],
+                              {'ansible.builtin.debug': {'msg': 'orders={{ orders | default(0) }}'}},
+                              rotate['tasks'][-1]]}
+            path = root / 'search.yaml'
+            path.write_text(yaml.safe_dump([play]))
+            for recent, works_at, expected in [(17, 0, 0), (17, 1, 1), (17, 4, 3), (18, 1, None), (17, 9, None)]:
+                with self.subTest(recent=recent, works_at=works_at):
+                    result = subprocess.run(
+                        ['ansible-playbook', '-i', 'localhost,', str(path), '-e',
+                         json.dumps({'dyn_orders_24h': recent, 'works_at': works_at})],
+                        env={**os.environ, 'ANSIBLE_CONFIG': str(root / 'ansible.cfg')},
+                        capture_output=True, text=True, timeout=30)
+                    self.assertEqual(result.returncode == 0, expected in (0, 1), result.stdout + result.stderr)
+                    if expected is not None:
+                        self.assertIn(f'orders={expected}', result.stdout)
+                    else:
+                        self.assertNotIn('orders=', result.stdout)
+
+    @unittest.skipUnless(shutil.which('ansible-playbook'), 'Ansible required')
+    def test_region_move_preserves_inputs_and_requires_empty_state(self):
+        task = yaml.safe_load((PROJECT / 'provision.yaml').read_text())[0]['tasks'][1]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'ansible.cfg').write_text('[defaults]\n')
+            inputs = root / 'node.auto.tfvars.json'
+            original = {'node_name': 'dyn2', 'region': 'LT-Siauliai', 'floating_ingress': True}
+            inputs.write_text(json.dumps(original))
+            for tracked in (['cherryservers_server.vpn'], ['cherryservers_ip.ingress[0]'], []):
+                play = [{'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
+                         'vars': {'dyn_name': 'dyn2', 'dyn_root': directory, 'dyn_region': 'SG-Singapore',
+                                  'dyn_tracked_resources': {'stdout_lines': tracked}}, 'tasks': [task]}]
+                path = root / 'move.yaml'
+                path.write_text(yaml.safe_dump(play))
+                result = subprocess.run(['ansible-playbook', '-i', 'localhost,', str(path)],
+                                        env={**os.environ, 'ANSIBLE_CONFIG': str(root / 'ansible.cfg')},
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode == 0, not tracked, result.stdout + result.stderr)
+                self.assertEqual(json.loads(inputs.read_text()), original if tracked else {**original, 'region': 'SG-Singapore'})
 
     @unittest.skipUnless(shutil.which('ansible-playbook'), 'Ansible required')
     def test_plan_checks_allocation_only_when_creating_a_new_vm(self):
@@ -127,10 +265,11 @@ class LifecycleOrderingTests(unittest.TestCase):
                     capture_output=True, text=True, timeout=30,
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn('-var=allocation_checks=' + expected, (root / 'args').read_text().splitlines())
+                flags = [arg for arg in (root / 'args').read_text().splitlines() if arg.startswith('-var=allocation_checks=')]
+                self.assertEqual(flags, [] if expected == 'true' else ['-var=allocation_checks=false'])
 
     @unittest.skipUnless(shutil.which('ansible-playbook'), 'Ansible required')
-    def test_plan_gate_aborts_noninteractive_runs_before_any_apply(self):
+    def test_plan_gate_requires_exact_node_and_operation_for_noninteractive_runs(self):
         # Exercise the real approval tasks against a harmless fake wrapper.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -143,13 +282,19 @@ class LifecycleOrderingTests(unittest.TestCase):
                                                      'dyn_tracked_resources': {'stdout_lines': []}}, 'tasks': tasks}]
             path = root / 'gate.yaml'
             path.write_text(yaml.safe_dump(play))
-            result = subprocess.run(
-                ['ansible-playbook', '-i', 'localhost,', str(path)], stdin=subprocess.DEVNULL,
-                env={**os.environ, 'ANSIBLE_CONFIG': str(root / 'ansible.cfg')},
-                capture_output=True, text=True, timeout=30,
-            )
-            self.assertNotEqual(result.returncode, 0, result.stdout)
-            self.assertIn('Not approved', result.stdout + result.stderr)
+            for approval in (None, 'destroy dyn2', 'deploy dyn1', 'deploy dyn2'):
+                args = ['-e', json.dumps({'dyn_confirm': approval})] if approval else []
+                result = subprocess.run(
+                    ['ansible-playbook', '-i', 'localhost,', str(path), *args], stdin=subprocess.DEVNULL,
+                    env={**os.environ, 'ANSIBLE_CONFIG': str(root / 'ansible.cfg')},
+                    capture_output=True, text=True, timeout=30,
+                )
+                with self.subTest(approval=approval):
+                    if approval == 'deploy dyn2':
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    else:
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertIn('Not approved', result.stdout + result.stderr)
 
     @unittest.skipUnless(shutil.which('ansible-playbook'), 'Ansible required')
     def test_failure_in_an_imported_phase_prevents_later_localhost_publication(self):

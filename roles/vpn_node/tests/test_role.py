@@ -47,6 +47,14 @@ class RoleTests(unittest.TestCase):
     def render(self, name):
         return self.environment.get_template(name).render(**self.variables)
 
+    def test_ingress_only_publishes_vpn_ports_on_the_floating_address(self):
+        self.variables['vpn_node_bind_address'] = '192.0.2.20'
+        proxies = yaml.safe_load(self.render('compose.yaml.j2'))['services']
+        ssh = yaml.safe_load(self.render('ssh-compose.yaml.j2'))['services']['ssh']
+        self.assertEqual(proxies['naive']['ports'], ['192.0.2.20:80:8080', '192.0.2.20:443:8443'])
+        self.assertEqual(proxies['vless']['ports'], ['192.0.2.20:8443:8443'])
+        self.assertEqual(ssh['ports'], ['192.0.2.20:2222:2222'])
+
     def test_reality_configuration_and_unprivileged_containers(self):
         server = json.loads(self.render("vless.json.j2"))
         inbound = server["inbounds"][0]
