@@ -114,10 +114,12 @@ locations. No cloud API/token/state is required by this role or playbook. For th
 
 ## Isolated checks and maintenance
 
+Set `EXPECTED_VPN_IP` locally to the node's expected public egress address.
+
 ```sh
 python roles/vpn_node/files/check.py \
   --input playbooks/sing-box-configs/private/linux.json \
-  --node ge2 --expected-ip 94.249.187.177 --udp
+  --node ge2 --expected-ip "${EXPECTED_VPN_IP:?set the expected egress IP}" --udp
 ```
 
 `--udp` additionally checks VLESS/Hysteria relay against two STUN servers. SSH and

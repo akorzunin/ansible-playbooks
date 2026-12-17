@@ -57,7 +57,8 @@ locally as the ignored, Vault-encrypted
 succeeded for the initial root-hostname deployment. The new container is healthy, HTTPS `/health` returns 200, and the
 post-startup database checksum still matches. Public Google DNS resolves the
 hostname correctly; this controller's local resolver failed, so the external TLS
-check used `curl --resolve akorz-ge2.duckdns.org:443:94.249.187.177` (without `-k`).
+check used `curl --resolve` with the server address from private inventory and
+certificate verification enabled.
 
 ## Test subdomain (2026-11-01)
 

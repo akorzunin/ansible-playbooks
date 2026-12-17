@@ -156,9 +156,13 @@ Run playbook locally
     ansible-playbook --vault-password-file=.ansible_pass ./playbooks/playbook_name.yaml -i localhost, -c local
     ```
 
-The local pre-commit hook lints only staged YAML files. CI runs the hooks against
-all tracked files. Changed-file linting can miss issues caused by shared role or
-configuration changes; use the full-repo check below when needed.
+Install the local hooks with `uvx prek install`. They lint staged YAML and
+check staged text files for literal public IPv4 and IPv6 addresses. Keep server
+IPs in private inventory and use documentation ranges in examples. The IP check
+allows private and other non-public ranges, plus the approved public DNS resolver
+addresses. CI runs the hooks against all tracked files. Changed-file linting can
+miss issues caused by shared role or configuration changes; use the full-repo
+check below when needed.
 
 Ansible-lint runs offline, so install collections first:
 

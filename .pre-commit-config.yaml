@@ -1,4 +1,11 @@
 repos:
+  - repo: local
+    hooks:
+      - id: check-public-ips
+        name: Check for public IP addresses
+        entry: python3 .github/scripts/check_public_ips.py
+        language: system
+        types: [text]
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:

@@ -276,7 +276,7 @@ class BootstrapTests(unittest.TestCase):
         for overrides in (
             {"nn": "old"}, {"nn": "bad name"}, {"node_address": "host\ninjected: true"},
             {"node_user": "root"}, {"node_monitoring_allowed_sources": ["0.0.0.0/0"]},
-            {"node_monitoring_allowed_sources": ["1.2.3.4/0"]},
+            {"node_monitoring_allowed_sources": ["192.0.2.1/0"]},
             {"node_monitoring_allowed_sources": ["not-a-network"]},
             {"MONITORING_TELEGRAM_BOT_TOKEN": ""},
             {"MONITORING_GRAFANA_ADMIN_PASSWORD": ""},

@@ -102,7 +102,7 @@ not establish long-term stability or application/UDP behavior.
 Aurora VLESS was reported blocked and GE1 down. Isolated containers using the
 pinned image on the workstation verified both `ge2-vless` and
 `ge2-vless-via-naive` against Google HTTPS (204) and Cloudflare HTTPS (200), with
-GE2 egress `94.249.187.177`. Direct VLESS was selected by preference and deployed;
+the expected GE2 egress IP. Direct VLESS was selected by preference and deployed;
 both existing HTTP and SOCKS listeners then passed HTTPS with the same GE2 egress.
 The Naïve chain remains a tested alternative, not an automatic fallback. These
 checks do not establish long-term stability or application/UDP behavior.

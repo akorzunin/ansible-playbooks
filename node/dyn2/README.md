@@ -27,7 +27,7 @@ Never upload the shared inventory or the controller's proxy settings.
 
 ## Migration from dyn1 (2026-12-15)
 
-Moved only `dwman-test` to `88.216.208.210`. The stopped source and restored
+Moved only `dwman-test` to dyn2. The stopped source and restored
 DB hashes matched, and the destination retained the exact `sha-df6f590` image
 by digest. The complete data archive was compared before startup. A verified
 Vault snapshot is in `.ansible/dwman-dyn2/` and the local Dropbox folder
