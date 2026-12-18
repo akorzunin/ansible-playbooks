@@ -29,6 +29,20 @@ or enrollment credentials to the repository.
 `playbooks/sing-box-configs/deploy.yaml` now updates the edge Caddy on the workstation,
 not the old Pi. Both deployments retain the profile endpoint's log redaction.
 
+## Richmond
+
+`richmond.akorz.duckdns.org` serves `/srv/deploy/richmond-web/dist` read-only. Only
+`/cats/<id>` goes to the preview service on `127.0.0.1:9904`. Deploy the Richmond
+frontend workflow first so the bind mount exists and the service is running, then
+run the edge playbook above once. Keep port 9904 private. Subsequent frontend
+releases update the mounted directory without restarting edge Caddy.
+
+Check the public response without running JavaScript (use a current cat ID):
+
+```sh
+curl -fsS -A 'TelegramBot (like TwitterBot)' https://richmond.akorz.duckdns.org/cats/17 | grep 'property="og:'
+```
+
 ## Migration preparation
 
 Before starting the workstation instance:

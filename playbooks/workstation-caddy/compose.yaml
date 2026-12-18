@@ -8,3 +8,4 @@ services:
       - ./caddy_data:/data:rw
       - ./caddy_config:/config:rw
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../richmond-web/dist:/srv/richmond:ro
