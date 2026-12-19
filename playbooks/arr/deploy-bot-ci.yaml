@@ -1,0 +1,41 @@
+---
+- name: Allow GitHub Actions to deploy only the ARR bot and worker
+  hosts: remote_workstation
+  become: false
+  vars:
+    arr_deploy_public_key: "{{ lookup('ansible.builtin.env', 'ARR_DEPLOY_PUBLIC_KEY') | trim }}"
+
+  tasks:
+    - name: Require the dedicated deployment public key
+      ansible.builtin.assert:
+        that: arr_deploy_public_key is match('^ssh-ed25519 [A-Za-z0-9+/]+={0,2}$')
+        fail_msg: Set ARR_DEPLOY_PUBLIC_KEY to the dedicated Ed25519 public key without its comment.
+
+    - name: Install the restricted deploy command
+      become: true
+      ansible.builtin.copy:
+        src: arr-bot-deploy.sh
+        dest: /usr/local/bin/arr-bot-deploy
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install Compose with one shared bot and worker pin without restarting services
+      ansible.builtin.copy:
+        src: compose.yaml
+        dest: /srv/deploy/arr/compose.yaml
+        mode: "0644"
+
+    - name: Ensure the deploy user's SSH directory exists
+      ansible.builtin.file:
+        path: "{{ ansible_facts['user_dir'] }}/.ssh"
+        state: directory
+        mode: "0700"
+
+    - name: Authorize the key only for the restricted deploy command
+      ansible.builtin.blockinfile:
+        path: "{{ ansible_facts['user_dir'] }}/.ssh/authorized_keys"
+        create: true
+        mode: "0600"
+        marker: "# {mark} ARR bot GitHub Actions deployment key"
+        block: 'restrict,command="/usr/local/bin/arr-bot-deploy" {{ arr_deploy_public_key }}'

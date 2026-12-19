@@ -152,15 +152,12 @@ ansible-playbook playbooks/arr/configure.yaml -i hosts -l remote_workstation \
 Without `-e arr_start=true`, the deployment playbook only prepares files/directories.
 The bot is built and published to GHCR by its separate source repository, but runs
 as a service in this ARR Compose stack. `configure.yaml` starts the bot after
-writing its API keys and profile IDs to `bot.env`. Bot and worker images in
-`compose.yaml` are pinned to the same CI-published commit (`:SHA` and `:worker-SHA`),
-not moving tags. To update, wait for the bot repository's image workflow to succeed,
-then replace both SHA tags in `compose.yaml`. Run `deploy.yaml` with
-`-e arr_start=true -e arr_bot_enabled=true` (and `-e arr_prepare_enabled=true` when
-using preparation) to copy the pins and start them. Rerunning `configure.yaml`
-alone uses the already-deployed Compose file. The existing `config/bot/offset` is
-retained; no second Telegram poller should run with the same token. Keep `bot.env` and `config/bot` across
-upgrades. GHCR images from private repositories may require a target-host
+writing its API keys and profile IDs to `bot.env`. Bot and worker images use one
+`ARR_BOT_VERSION` from the deployment directory's `.env`. CI deploys matching
+`:SHA` and `:worker-SHA` tags. Fresh installs without a pin use the moving
+`:master` and `:worker-master` tags. The existing `config/bot/offset` is retained;
+no second Telegram poller should run with the same token. Keep `bot.env` and
+`config/bot` across upgrades. Private GHCR images may require a target-host
 `docker login ghcr.io` with read:packages access before deployment.
 
 Deployment directory: `/srv/deploy/arr`.
@@ -190,11 +187,36 @@ Deployment directory: `/srv/deploy/arr`.
   Configuration never requests media. Existing torrents are not replaced.
 - Use one Telegram polling process per token and remove any existing webhook first.
 
+## Automatic bot updates from GitHub
+
+After the ARR stack is configured, install the restricted deploy command and its
+SSH public key once (or rerun to rotate the key). This does not restart services:
+
+```sh
+ARR_DEPLOY_PUBLIC_KEY="$(cut -d ' ' -f1,2 /path/to/dedicated-ed25519-key.pub)" \
+  ansible-playbook playbooks/arr/deploy-bot-ci.yaml -i hosts \
+  --vault-password-file=.ansible_pass
+```
+
+In the bot repository's `workstation` GitHub environment, allow only the `master`
+branch and set `ARR_DEPLOY_HOST`, `ARR_DEPLOY_PORT`, `ARR_DEPLOY_USER`, `ARR_DEPLOY_KEY`,
+and `ARR_DEPLOY_KNOWN_HOSTS` as environment secrets. Use the dedicated private key
+and a verified workstation `known_hosts` entry (including the port for nonstandard
+SSH ports). Do not reuse an admin SSH key. The installed key cannot open a shell
+or forward ports; it only runs the ARR deploy command with a full commit SHA.
+
+Once both images publish on `master`, CI deploys the bot and, if running, the
+worker. It does not start a stopped bot or enable a stopped worker. The script
+saves the new pin in `.env` only after Compose starts the services. A failed
+rollout attempts to restart the previous locally cached images without pulling. Updating can interrupt worker
+encodes; time pushes accordingly. See the bot repository's `DEPLOYMENT.md` for
+manual rollback.
+
 ## Optional automatic streaming preparation
 
-This is **implemented but not enabled by default**. Publish both updated images
-from `../arr-telegram-bot/` first, matching the pinned `:SHA` bot and `:worker-SHA`
-GPU worker tags in `compose.yaml`. Do not start a second Telegram poller. The worker has GPU access, not the Telegram polling process.
+This is **implemented but not enabled by default**. Use matching published `:SHA`
+and `:worker-SHA` images from `../arr-telegram-bot/`. Do not start a second Telegram
+poller. The worker has GPU access, not the Telegram polling process.
 
 For the existing workstation's legacy runtime, apply the
 [NVIDIA cgroup permission fix](../nvidia-runtime/README.md) before deploying GPU
