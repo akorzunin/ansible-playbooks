@@ -1,0 +1,111 @@
+---
+- name: Deploy GigaAM Multilingual-v2 on the workstation
+  hosts: remote_workstation
+  gather_facts: false
+  vars:
+    compose_dir: /srv/deploy/gigaam
+    app_dir: /mnt/storage/gigaam
+    venv: "{{ app_dir }}/venv"
+  tasks:
+    - name: Refuse to install on the root filesystem if the data disk is absent
+      ansible.builtin.command: mountpoint -q /mnt/storage
+      changed_when: false
+      check_mode: false
+
+    - name: Create service and cache directories on the data disk
+      ansible.builtin.file:
+        path: "{{ app_dir }}/{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - .
+        - .cache/gigaam
+        - tmp
+
+    - name: Install the Pascal-compatible Python environment on the data disk
+      environment:
+        HOME: "{{ app_dir }}"
+        TMPDIR: "{{ app_dir }}/tmp"
+        UV_CACHE_DIR: "{{ app_dir }}/.cache/uv"
+        UV_HTTP_TIMEOUT: '180'
+      block:
+        - name: Create the Python environment
+          ansible.builtin.command:
+            cmd: python3 -m venv {{ venv }}
+            creates: "{{ venv }}/bin/python"
+
+        - name: Install uv in the service environment only
+          ansible.builtin.command:
+            cmd: "{{ venv }}/bin/pip install --no-cache-dir uv==0.10.12"
+            creates: "{{ venv }}/bin/uv"
+
+        - name: Copy inference requirements
+          ansible.builtin.copy:
+            src: requirements.txt
+            dest: "{{ app_dir }}/requirements.txt"
+            mode: '0644'
+
+        - name: Install inference dependencies
+          ansible.builtin.command: >-
+            {{ venv }}/bin/uv pip install --python {{ venv }}/bin/python
+            --index https://download.pytorch.org/whl/cu126 -r {{ app_dir }}/requirements.txt
+          register: install
+          changed_when: "'Installed ' in install.stderr"
+
+        - name: Locate bundled ffmpeg
+          ansible.builtin.command: >-
+            {{ venv }}/bin/python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())'
+          register: ffmpeg
+          changed_when: false
+
+        - name: Make ffmpeg available only to the service
+          ansible.builtin.file:
+            src: "{{ ffmpeg.stdout }}"
+            dest: "{{ venv }}/bin/ffmpeg"
+            state: link
+
+    - name: Install verified model files directly on the data disk
+      ansible.builtin.get_url:
+        url: "https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM/{{ item.key }}"
+        dest: "{{ app_dir }}/.cache/gigaam/{{ item.key }}"
+        tmp_dest: "{{ app_dir }}/tmp"
+        checksum: "sha256:{{ item.value }}"
+        timeout: 120
+        mode: '0644'
+      with_dict:
+        multilingual_v2_rnnt.ckpt: dc962fb3c9f975bf3add59820a516256aa6f8dac29d4d2274120f6b2df360464
+        multilingual_v2_rnnt_e2e_tokenizer.model: 3b049685e51a893350452f31613b47f4bd7640857f53facdf32266de82df3c0a
+        multilingual_v2_rnnt_raw_tokenizer.model: c51fe228b747218891e3facdaeda12957065f4238452c377f38f76d3c2d4c423
+        vad.ckpt: b0673c0184bc30c4839e6e878d1a9d70c86fa538a29e55b24c382ddcb9afb2bf
+      register: weights
+
+    - name: Create the GigaAM Compose project directory
+      ansible.builtin.file:
+        path: "{{ compose_dir }}"
+        state: directory
+        mode: '0755'
+
+    - name: Install Compose configuration and API
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ compose_dir }}/{{ item }}"
+        mode: '0644'
+      loop:
+        - compose.yaml
+        - server.py
+      register: project
+
+    - name: Start GigaAM and wait for the CUDA model to load
+      community.docker.docker_compose_v2:
+        project_src: "{{ compose_dir }}"
+        state: present
+        recreate: "{{ 'always' if project.changed or install.changed or weights.changed else 'auto' }}"
+        wait: true
+        wait_timeout: 120
+
+    - name: Verify the SSH forwarding target on workstation loopback
+      ansible.builtin.uri:
+        url: http://127.0.0.1:18765/v1/models
+        headers:
+          Authorization: Bearer loopback
+        use_proxy: false

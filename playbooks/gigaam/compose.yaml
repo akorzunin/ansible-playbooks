@@ -1,0 +1,76 @@
+services:
+  gigaam:
+    image: python:3.10-slim-bookworm@sha256:5be5aaecb962a41567bc8041f1e9e3432cb085b037fe057f9a562630b2e4b370
+    container_name: gigaam
+    restart: unless-stopped
+    user: "65534:65534"
+    command: [python, -Bu, /app/server.py]
+    ports:
+      - "127.0.0.1:18765:18765"
+    environment:
+      HOME: /app
+      XDG_CACHE_HOME: /tmp
+      OMP_NUM_THREADS: "2"
+      NVIDIA_VISIBLE_DEVICES: "0"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      PYTHONPATH: /mnt/storage/gigaam/venv/lib/python3.10/site-packages
+      PATH: /usr/local/bin:/usr/bin:/bin:/mnt/storage/gigaam/venv/bin
+    volumes:
+      - type: bind
+        source: ./server.py
+        target: /app/server.py
+        read_only: true
+        bind:
+          create_host_path: false
+      # Keep CUDA libraries and model weights off Docker's root filesystem.
+      - type: bind
+        source: /mnt/storage/gigaam/venv
+        target: /mnt/storage/gigaam/venv
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/storage/gigaam/.cache/gigaam
+        target: /app/.cache/gigaam
+        read_only: true
+        bind:
+          create_host_path: false
+    runtime: nvidia
+    # Retain GPU cgroup permissions across systemd reloads (see nvidia-runtime).
+    devices:
+      - /dev/nvidia0:/dev/nvidia0:rw
+      - /dev/nvidiactl:/dev/nvidiactl:rw
+      - /dev/nvidia-uvm:/dev/nvidia-uvm:rw
+      - /dev/nvidia-uvm-tools:/dev/nvidia-uvm-tools:rw
+    cpus: "2.0"
+    mem_limit: 6g
+    # 6 GiB RAM + 64 MiB swap. With zero swap this host's runc leaves
+    # MemorySwapMax=infinity in systemd, losing the cap on daemon-reload.
+    memswap_limit: 6208m
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -B
+        - -c
+        - >-
+          from urllib.request import Request, urlopen;
+          urlopen(Request('http://127.0.0.1:18765/v1/models', headers={'Authorization': 'Bearer loopback'}), timeout=4).close()
+      start_period: 60s
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    labels:
+      org.opencontainers.group: logging
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"

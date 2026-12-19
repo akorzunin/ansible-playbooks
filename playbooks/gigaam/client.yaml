@@ -1,0 +1,55 @@
+---
+- name: Install on-demand SSH forwarding for the current desktop user
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    units: "{{ lookup('env', 'HOME') }}/.config/systemd/user"
+    workstation: "{{ hostvars['remote_workstation'] }}"
+  tasks:
+    - name: Ensure user unit directory exists
+      ansible.builtin.file:
+        path: "{{ units }}"
+        state: directory
+        mode: '0755'
+
+    - name: Configure SSH stdio forwarding for each accepted connection
+      ansible.builtin.copy:
+        dest: "{{ units }}/gigaam-remote@.service"
+        mode: '0600'
+        content: |
+          [Unit]
+          Description=Forward dictation to the workstation
+
+          [Service]
+          StandardInput=socket
+          StandardOutput=socket
+          StandardError=journal
+          ExecStart=/usr/bin/ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 \
+            -W 127.0.0.1:18765 -p {{ workstation.ansible_port }} {{ workstation.ansible_user }}@{{ workstation.ansible_host }}
+      no_log: true
+      register: forwarder
+
+    - name: Install the local-only API listener
+      ansible.builtin.copy:
+        dest: "{{ units }}/gigaam-remote.socket"
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=GigaAM workstation API
+
+          [Socket]
+          ListenStream=127.0.0.1:18766
+          Accept=yes
+
+          [Install]
+          WantedBy=sockets.target
+      register: listener
+
+    - name: Enable on-demand forwarding
+      ansible.builtin.systemd_service:
+        name: gigaam-remote.socket
+        scope: user
+        daemon_reload: "{{ listener.changed or forwarder.changed }}"
+        enabled: true
+        state: "{{ 'restarted' if listener.changed else 'started' }}"
