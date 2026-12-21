@@ -44,6 +44,10 @@ class DynamicNodesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             wrapper.initialize_node('unused', self.env)
 
+    def test_dyn1_inventory_alias_uses_the_original_private_directory(self):
+        alias = PROJECT / 'nodes/dyn1/private/inventory.yaml'
+        self.assertEqual(alias.resolve(), (PROJECT / 'private/inventory.yaml').resolve())
+
     def test_initialization_is_local_isolated_and_cannot_reinitialize(self):
         (self.project / 'terraform.tfvars').write_text('region = "inherited"\n')
         (self.project / 'main.tf').write_text('fixture')
@@ -175,9 +179,14 @@ variable "region" { type = string }
         plays = yaml.safe_load((PROJECT / 'publish.yaml').read_text())
         for check in (plays[0]['tasks'][1], plays[2]['tasks'][0]):
             self.assertEqual(check['vars']['dyn_check_node'], '{{ dyn_name }}')
+            self.assertEqual(check['vars']['dyn_check_any_direct'], '{{ dyn_publish_any | default(false) }}')
+        defaults = yaml.safe_load((PROJECT / 'vars.yaml').read_text())
+        self.assertIs(defaults['dyn_check_from_workstation'], True)
         local, remote = yaml.safe_load((PROJECT / 'tasks/check-exit.yaml').read_text())
         self.assertEqual(remote['vars']['ansible_connection'], 'ssh')
-        for command in (local['ansible.builtin.command']['argv'], remote['block'][-1]['ansible.builtin.script']['cmd']):
+        probe = next(t['ansible.builtin.script']['cmd'] for t in remote['block'] if 'ansible.builtin.script' in t)
+        self.assertIn("'--any-direct' if dyn_check_any_direct | default(false) | bool", probe)
+        for command in (local['ansible.builtin.command']['argv'], probe):
             self.assertIn('--udp', command)
             self.assertIn('--expected-ip', command)
             self.assertIn('dyn_check_node', str(command))

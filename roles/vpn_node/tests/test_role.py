@@ -26,7 +26,10 @@ class RoleTests(unittest.TestCase):
         self.environment.filters["to_nice_json"] = lambda value: json.dumps(value, indent=2)
         self.environment.filters["bool"] = bool
         self.credentials = prepare.credentials()
+        defaults = yaml.safe_load((ROLE / 'defaults/main.yaml').read_text())
         self.variables = {
+            "vpn_node_naive_username": self.environment.from_string(defaults['vpn_node_naive_username']).render(
+                vpn_node_credentials=self.credentials),
             "vpn_node_name": "cherry", "vpn_node_domain": "vpn.example.org",
             "vpn_node_public_address": "192.0.2.10", "vpn_node_reality_server_name": "www.google.com",
             "vpn_node_credentials": self.credentials,
@@ -83,6 +86,7 @@ class RoleTests(unittest.TestCase):
         caddy = self.render("Caddyfile.j2")
         self.assertIn("protocols h1 h2", caddy)
         self.assertIn("probe_resistance", caddy)
+        self.assertNotIn('naive_username', self.credentials)
         self.assertIn(f"basic_auth vpn {self.credentials['naive_password']}", caddy)
         self.assertIn("admin off", caddy)
 
@@ -164,6 +168,12 @@ class RoleTests(unittest.TestCase):
         checks = [self.environment.compile_expression(expression) for expression in
                   acceptance["ansible.builtin.assert"]["that"]]
         changed = self.environment.compile_expression(task["changed_when"])
+        failure = self.environment.from_string(acceptance["ansible.builtin.assert"]["fail_msg"])
+        for status, reason in ((-1, "no HTTP response"), (503, "HTTP 503"), (200, "DUCKDNS_TOKEN")):
+            message = failure.render(vpn_node_duckdns_result={"status": status, "content": "sensitive"})
+            self.assertIn(reason, message)
+            self.assertNotIn("sensitive", message)
+            self.assertEqual("DUCKDNS_TOKEN" in message, status == 200)
         for status, content, expect_failure, expect_change in (
             (200, "OK\n192.0.2.10\n\nUPDATED\n", False, True),
             (200, "OK\n192.0.2.10\n\nNOCHANGE\n", False, False),

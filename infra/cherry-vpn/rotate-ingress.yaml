@@ -13,9 +13,14 @@
       ansible.builtin.assert:
         that:
           - dyn_node is defined
+          - dyn_check_from_workstation | bool
           - groups.get('vpn_test', []) == [dyn_name]
           - hostvars[dyn_name].ansible_user == 'vpnadmin'
           - hostvars[dyn_name].vpn_node_bind_address | default('') | length > 0
+        fail_msg: >-
+          Use -e dyn_node={{ dyn_name }} with -i hosts -i {{ playbook_dir }}/nodes/{{ dyn_name }}/private/inventory.yaml.
+          The inventory must contain only {{ dyn_name }} in vpn_test, with vpnadmin access and a floating IP.
+          Rotation requires workstation checks.
 
     - name: Verify state and back up recovery inputs
       ansible.builtin.import_tasks: tasks/lifecycle-preflight.yaml
@@ -26,12 +31,10 @@
           - dyn_rotation_attempts | string is match('^(0|[1-9][0-9]*)$')
           - dyn_rotation_attempts | int == 0 or dyn_orders_24h | default('') | string is match('^[0-9]+$')
           - dyn_rotation_attempts | int == 0 or dyn_orders_24h | int + dyn_rotation_attempts | int <= 20
-          - dyn_rotation_attempts | int == 0 or dyn_confirm | default('') == 'rotate ' ~ dyn_name
           - "'cherryservers_ip.ingress[1]' not in dyn_tracked_resources.stdout_lines"
-          - dyn_check_from_workstation | default(true) | bool
         fail_msg: >-
-          Use dyn_rotation_attempts=0 for verification only. Ordering requires dyn_orders_24h,
-          exact dyn_confirm and no pending recovery. Reserve four of Cherry's 24 orders.
+          Use dyn_rotation_attempts=0 for verification only. Budgeted ordering requires dyn_orders_24h
+          and no pending recovery. Reserve four of Cherry's 24 orders.
       when: dyn_rotation_attempts is defined
 
     - name: Verify primary-IP management access before releasing the old address
@@ -58,7 +61,6 @@
     ansible_host_key_checking: true
     dyn_operation: rotate
     dyn_tracked_resources: "{{ hostvars.localhost.dyn_tracked_resources }}"
-    dyn_check_from_workstation: true
     dyn_check_node: "{{ dyn_name }}"
     dyn_check_input: "{{ dyn_private }}/{{ dyn_name }}-outbounds.json"
     vpn_node_name: "{{ dyn_name }}"

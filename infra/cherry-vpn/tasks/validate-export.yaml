@@ -6,6 +6,7 @@
   ansible.builtin.assert:
     that:
       - not ansible_check_mode
+      - not dyn_publish_any | default(false) | bool or dyn_check_from_workstation | bool
       - ansible_limit is not defined
       - dyn_name is match('^dyn[1-9][0-9]*$')
       - groups.get('vpn_test', []) == [dyn_name]

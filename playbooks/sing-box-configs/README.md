@@ -45,8 +45,8 @@ supplied Windows profile, so VLESS connectivity (and consequently UDP) needs
 separate investigation; hosting/config distribution itself is working. Those
 observations refer to the earlier nt1-only trial, not the new Cherry VLESS endpoint.
 
-**Current publication:** dyn1 was retired on 2026-12-15. Refresh enrolled clients
-using the same URLs/tokens. All platforms now offer dyn2 SSH, Naïve and VLESS,
+**Current publication:** the new [dyn1](../../node/dyn1/README.md) is not published
+pending direct workstation checks. All platforms offer dyn2 SSH, Naïve and VLESS,
 plus SSH and VLESS via the workstation. The workstation proxy uses `dyn2-vless`
 independently of publication. GE2 routes, monitoring and probes remain retired.
 Do not redeploy GE2 with profile registration enabled: the reusable

@@ -12,10 +12,10 @@
       - "{{ hostvars[dyn_check_node].ansible_host }}"
       - --udp
   changed_when: false
-  when: not dyn_check_from_workstation | default(false) | bool
+  when: not dyn_check_from_workstation | bool
 
 - name: Test the same exits from the profile workstation in an isolated core
-  when: dyn_check_from_workstation | default(false) | bool
+  when: dyn_check_from_workstation | bool
   delegate_to: remote_workstation
   vars:
     ansible_connection: ssh
@@ -34,7 +34,8 @@
 
     - name: Stage only the probe input in the private directory
       ansible.builtin.copy:
-        src: "{{ dyn_check_input }}"
+        src: "{{ dyn_check_input | default(omit) }}"
+        content: "{{ dyn_check_content | default(omit) }}"
         dest: "{{ dyn_probe_dir.path }}/input.json"
         mode: "0600"
       no_log: true
@@ -46,10 +47,22 @@
           {{ playbook_dir | quote }}/../../roles/vpn_node/files/check.py
           --input {{ dyn_probe_dir.path | quote }}/input.json --node {{ dyn_check_node | quote }}
           --expected-ip {{ hostvars[dyn_check_node].ansible_host | quote }} --udp
+          {{ '--any-direct' if dyn_check_any_direct | default(false) | bool else '' }}
+          {{ '--report-only' if dyn_check_report_only | default(false) | bool else '' }}
         executable: /usr/bin/python3
+      register: dyn_ws_probe
       environment:
         PATH: "{{ dyn_probe_dir.path }}:/usr/local/bin:/usr/bin:/bin"
       changed_when: false
+
+    - name: Show workstation route results
+      vars:
+        dyn_floating_ip: "{{ hostvars[dyn_check_node].vpn_node_bind_address | default('') }}"
+      ansible.builtin.debug:
+        msg: >-
+          {{ ([dyn_check_node ~ ' floating IPv4: ' ~ dyn_floating_ip] if dyn_floating_ip else [])
+             + dyn_ws_probe.stdout_lines }}
+      when: dyn_check_content is defined or dyn_check_any_direct | default(false) | bool or dyn_check_report_only | default(false) | bool
   always:
     - name: Remove the temporary core and private probe input
       ansible.builtin.file:

@@ -18,7 +18,7 @@
         tag: "{{ vpn_node_name }}-naive"
         server: "{{ vpn_node_domain }}"
         server_port: 443
-        username: "{{ vpn_node_credentials.naive_username }}"
+        username: "{{ vpn_node_naive_username }}"
         password: "{{ vpn_node_credentials.naive_password }}"
         tls:
           enabled: true

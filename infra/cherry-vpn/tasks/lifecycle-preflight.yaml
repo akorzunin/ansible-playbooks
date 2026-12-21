@@ -38,7 +38,11 @@
     - "{{ playbook_dir }}/../../external_vars.yml"
     - "{{ dyn_root }}/secrets.vault.yaml"
     - "{{ playbook_dir }}/secrets.vault.yaml"
-    - "{{ playbook_dir }}/../../playbooks/sing-box-configs/secrets.vault.yaml"
+    - "{{ dyn_profile_vault }}"
+  vars:
+    dyn_profile_vault: "{{ playbook_dir }}/../../playbooks/sing-box-configs/secrets.vault.yaml"
+  # Rotation never publishes profiles. Loading their Vault also masks public usernames in task names.
+  when: dyn_operation | default('') != 'rotate' or item != dyn_profile_vault
   no_log: true
 
 - name: Initialize the pinned provider without upgrading it

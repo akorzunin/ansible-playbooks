@@ -124,9 +124,9 @@
         follow_redirects: none
         validate_certs: true
         timeout: 30
-      delegate_to: "{{ 'remote_workstation' if vpn_node_duckdns_from_workstation | default(false) | bool else 'localhost' }}"
+      delegate_to: "{{ 'remote_workstation' if vpn_node_duckdns_from_workstation | bool else 'localhost' }}"
       vars:
-        ansible_connection: "{{ 'ssh' if vpn_node_duckdns_from_workstation | default(false) | bool else 'local' }}"
+        ansible_connection: "{{ 'ssh' if vpn_node_duckdns_from_workstation | bool else 'local' }}"
       register: dyn_dns_clear
       until: dyn_dns_clear.status | default(0) == 200 and dyn_dns_clear.content | default('') | trim == 'OK'
       retries: 3

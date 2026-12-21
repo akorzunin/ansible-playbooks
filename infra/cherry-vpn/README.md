@@ -8,8 +8,8 @@ The directory and API token keep their provider names deliberately.
 
 See **[LIFECYCLE.md](LIFECYCLE.md)** for creation, deletion, migration and
 [optional floating IPv4 ingress](LIFECYCLE.md#optional-floating-vpn-ingress).
-`dyn1` was retired on 2026-12-15. [dyn2](../../node/dyn2/README.md) is the
-remaining exit and hosts DWMan test on its primary address.
+[dyn1](../../node/dyn1/README.md) is a dedicated VPN exit in Amsterdam.
+[dyn2](../../node/dyn2/README.md) remains the default and hosts DWMan test on its primary address.
 Historical measurements are in [VLESS-REVIEW.md](VLESS-REVIEW.md); they are not
 live account status or a guarantee of Discord voice connectivity.
 
@@ -63,6 +63,18 @@ bash infra/cherry-vpn/tofu.sh validate
 bash infra/cherry-vpn/tofu.sh test
 ```
 
+## SSH from a different checkout
+
+Run `bash install.sh` once on **each controller** with Cherry inputs. It links
+`~/.ssh/ansible-dyn` to this checkout's `infra/cherry-vpn/nodes/` so Ansible
+and `ssh-sel.nu` can use the same `hosts` without sharing absolute paths.
+`nodes/dyn1/private` already points to the original `private/` directory.
+If you move the checkout, verify and remove the old symlink before reinstalling.
+The link does not copy keys or update stale host pins. After restoring the
+current encrypted state and keys as below, regenerate pins with
+`bash infra/cherry-vpn/tofu.sh --node dyn1 inventory` (substitute the node name).
+Use `-i hosts` for normal administrator access, not the bootstrap inventory.
+
 ## Encrypted state and controller handoff
 
 The original dyn1 files remain at this directory's root. Other nodes live in
@@ -95,6 +107,11 @@ nonsecret node/tfvars inputs under Dropbox `cherry-vpn/nodes/dynN/`. The project
 ID is regenerated from `external_vars.yml`. Restore refuses conflicting local
 files rather than overwriting them. dyn1 retains the original state-only
 backup/restore behavior: its root Vault and shared inputs must also be restored.
+After `install.sh` on a new controller, link dyn1's plan and floating IP override:
+
+```sh
+ln -s "${DROPBOX_SSH_DIR:-$HOME/Dropbox/ssh}/cherry-vpn/node.auto.tfvars.json" infra/cherry-vpn/node.auto.tfvars.json
+```
 Never share plaintext state, plans, private keys or generated client exports.
 
 ## Lower-level recovery

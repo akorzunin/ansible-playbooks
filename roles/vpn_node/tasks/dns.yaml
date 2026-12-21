@@ -73,8 +73,13 @@
       - vpn_node_duckdns_result.status | default(0) == 200
       - (vpn_node_duckdns_result.content | default('')).splitlines() | first | default('') == 'OK'
     fail_msg: >-
-      DuckDNS did not accept the update. Register the hostname in the account
-      belonging to DUCKDNS_TOKEN and verify that token locally; do not post it.
+      {% set status = vpn_node_duckdns_result.status | default(0) | int %}
+      {% if status == 200 %}
+      DuckDNS rejected the update. Check hostname registration and DUCKDNS_TOKEN locally; do not post it.
+      {% else %}
+      DuckDNS update failed from {{ 'remote_workstation' if vpn_node_duckdns_from_workstation | default(false) | bool else 'localhost' }}
+      ({{ 'HTTP ' ~ status if status > 0 else 'no HTTP response' }}). Check HTTPS access to www.duckdns.org.
+      {% endif %}
     quiet: true
   when:
     - vpn_node_domain.endswith('.duckdns.org')

@@ -15,13 +15,21 @@
   retries: 30
   delay: 5
 
+- name: Report direct protocol results after a single manual rotation
+  ansible.builtin.include_tasks: check-exit.yaml
+  vars:
+    dyn_check_report_only: true
+  when: dyn_rotation_attempts is not defined
+
 - name: Require working local HTTPS before attributing failures to the direct path
+  when: dyn_rotation_attempts is defined
   ansible.builtin.uri:
     url: "https://{{ dyn_domain }}/"
     use_proxy: false
     timeout: 15
 
 - name: Test the direct workstation path before spending another order
+  when: dyn_rotation_attempts is defined
   block:
     - name: Require authenticated SSH, Naive, VLESS and UDP with the expected exit
       ansible.builtin.import_tasks: check-exit.yaml
@@ -44,7 +52,13 @@
 
     - name: Require the workstation to reach the guest before another paid rotation
       ansible.builtin.command:
-        argv: [ping, -c, '1', -W, '3', "{{ vpn_node_bind_address }}"]
+        argv:
+          - ping
+          - -c
+          - '1'
+          - -W
+          - '3'
+          - "{{ hostvars[dyn_name].ansible_host if dyn_ping_primary | default(false) | bool else vpn_node_bind_address }}"
       delegate_to: remote_workstation
       become: false
       changed_when: false

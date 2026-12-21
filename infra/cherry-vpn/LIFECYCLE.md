@@ -7,10 +7,10 @@ published choices are `dynN-ssh`, `dynN-naive`, `dynN-vless`, plus chained SSH
 and VLESS when the corresponding workstation hops exist. Neither Hysteria nor VLESS-over-Naïve is part of
 the dynamic setup.
 
-**dyn1 was retired on 2026-12-15.** [dyn2](../../node/dyn2/README.md) is the
-only remaining exit and hosts DWMan test. Migrate the application and verify a
-surviving exit before retiring its VM. Do not restart an agent's transport
-while that agent is using it.
+[dyn1](../../node/dyn1/README.md) is a dedicated Amsterdam VPN exit.
+[dyn2](../../node/dyn2/README.md) remains the default and hosts DWMan test.
+Migrate the application and verify a surviving exit before retiring dyn2.
+Do not restart an agent's transport while that agent is using it.
 
 ## Prerequisites
 
@@ -44,7 +44,8 @@ node. To choose another region for an **existing** node, destroy it first, then
 provision with `-e dyn_region=SG-Singapore` (example below). The region is
 persisted only for an empty additional node; lifecycle refuses replacements.
 
-For dyn1, edit its original `terraform.tfvars` only after destroying the VM.
+For dyn1, use the private `node.auto.tfvars.json` in the adapter root, not
+`terraform.tfvars` (copied to new nodes). Only change region or plan after destruction.
 Existing dyn1 provider hostname/key registration names are deliberately retained
 to avoid an in-place infrastructure update; new nodes use `dynN` provider names.
 
@@ -59,25 +60,26 @@ IP option. Run the second command only after successful retirement.
 ansible-playbook -i hosts --vault-password-file .ansible_pass \
   infra/cherry-vpn/destroy.yaml -e dyn_node=dyn3 \
   -e dyn_fallback=dyn2-vless -e dyn_fallback_node=dyn2 \
-  -e dyn_check_from_workstation=true -e vpn_node_duckdns_from_workstation=true \
   -e '{"dyn_confirm":"destroy dyn3"}' &&
 ansible-playbook -i hosts --vault-password-file .ansible_pass \
   infra/cherry-vpn/provision.yaml -e dyn_node=dyn3 -e dyn_region=SG-Singapore \
-  -e dyn_check_from_workstation=true -e vpn_node_duckdns_from_workstation=true \
   -e '{"dyn_confirm":"deploy dyn3"}' \
   -e '{"dyn_ssh_proxy_command":"nc -X connect -x 127.0.0.1:12334 %h %p"}'
 ```
 
-`dyn_confirm` replaces the prompt only for the exact operation and node. It
+For provisioning and destruction, `dyn_confirm` replaces the prompt only for the exact operation and node. It
 does not skip plan review, budget, stock or VPN checks. Omit it for interactive
 review. Do not store it in inventory. The optional SSH proxy is for this
-controller's management path; omit it for direct SSH. `dyn_check_from_workstation`
-uses the trusted profile host's `vpn-monitor` container binary, Python and curl
-for the same tests instead of testing from the controller. Temporary probe
-inputs and core are removed after the checks. This does not certify other paths.
-`vpn_node_duckdns_from_workstation=true` sends DuckDNS API requests, including
-the token, through that trusted workstation over SSH when the controller cannot
-reach DuckDNS. Both options default to local execution.
+controller's management path; omit it for direct SSH.
+
+VPN checks run on `remote_workstation` by default, using the `vpn-monitor`
+container's sing-box binary, Python and curl. Temporary probe inputs and core
+are removed after the checks. Use `-e dyn_check_from_workstation=false` to test
+from the controller instead. Budgeted ingress rotation requires workstation checks.
+
+Dynamic nodes send DuckDNS API requests, including the token, through the
+trusted `remote_workstation` over SSH by default. Use
+`-e vpn_node_duckdns_from_workstation=false` to update from the controller.
 
 If only the final DNS cleanup failed after deletion, verify the encrypted state
 is empty and the provider resources are gone. Repeat the destroy command with
@@ -127,23 +129,64 @@ ansible-playbook -i hosts -i infra/cherry-vpn/nodes/dyn2/private/inventory.yaml 
 only that the provider accepted the route. Verify external reachability and
 run the authenticated VPN tests before publishing.
 
-### Supervised ingress rotation
+### Ingress rotation
 
-For an already bootstrapped, dedicated node, load both inventories and run:
+For an already bootstrapped, dedicated node, load both inventories. All nodes
+use `nodes/dynN/private/inventory.yaml`. For `dyn1`, `nodes/dyn1/private` is a
+relative symlink to the original `private/` directory.
+
+**This command requests one billable replacement without prompting.** Check
+project orders and the selected inventory before running it. To verify only,
+add `-e dyn_rotation_attempts=0`.
 
 ```sh
-ansible-playbook -i hosts -i infra/cherry-vpn/nodes/dyn2/private/inventory.yaml \
-  --vault-password-file .ansible_pass infra/cherry-vpn/rotate-ingress.yaml -e dyn_node=dyn2
+ansible-playbook -i hosts -i infra/cherry-vpn/nodes/dyn1/private/inventory.yaml \
+  --vault-password-file .ansible_pass infra/cherry-vpn/rotate-ingress.yaml -e dyn_node=dyn1
 ```
 
-Check the previous address, project and server ID before typing `rotate dyn2`.
+Before each replacement, Ansible checks HTTPS access to DuckDNS from the
+trusted workstation (or the controller with `-e vpn_node_duckdns_from_workstation=false`)
+without sending the token. This does not verify the token or hostname registration.
+Ansible checks the planned previous address and server ID against the inventory.
 Only the ingress can be replaced; the VM and key must be no-ops. Cherry briefly
 bills two addresses while the new allocation is created before releasing the
 old one. This is **not** a zero-downtime cutover: old clients may dial a released
 address. Ansible regenerates the inventory, rebinds the services, updates DNS
 and exports the private routes. It does not publish or change the default.
-If guest configuration fails after apply, fix it with `deploy.yaml` using the
-regenerated inventory, **not** another rotation.
+
+After each applied replacement and inventory refresh, the controller appends the
+released IPv4 to `nodes/dynN/private/previous-floating-ips.txt` (one per line,
+oldest first, including repeats). This local history survives failed guest or
+workstation checks. Verification-only runs do not add entries.
+
+With `dyn_rotation_attempts` omitted, the playbook prints the old and new floating
+IPs, waits for workstation DNS and reports SSH, Naïve and VLESS results from the
+workstation (including UDP/STUN for VLESS). **Even three failed routes leave the
+rotation successful.** Decide whether to retest, publish or rotate again yourself.
+Explicit `dyn_rotation_attempts` values, including zero, retain strict checks.
+
+If DNS or guest configuration fails after apply, **do not rotate again**.
+Use the regenerated inventory to finish DNS, service rebinding and client
+exports without ordering another IP:
+
+```sh
+ansible-playbook -i hosts -i infra/cherry-vpn/nodes/dyn1/private/inventory.yaml \
+  --vault-password-file .ansible_pass infra/cherry-vpn/deploy.yaml -e dyn_node=dyn1
+```
+
+Then verify with `dyn_rotation_attempts=0` as shown below.
+
+### Test one protocol without publishing
+
+```sh
+ansible-playbook -i hosts -i infra/cherry-vpn/nodes/dyn1/private/inventory.yaml \
+  --vault-password-file .ansible_pass infra/cherry-vpn/check.yaml -e dyn_node=dyn1 -e dyn_protocol=ssh
+```
+
+Use `ssh`, `naive` or `vless`, or omit `dyn_protocol` to check all three.
+The workstation tests HTTPS and the expected exit IP through the selected
+private routes. VLESS also checks UDP/STUN. All selected checks must pass.
+This does not change the active client, register profiles or order an IP.
 
 ### Find an ingress reachable directly from the workstation
 
@@ -151,8 +194,11 @@ Use `dyn_rotation_attempts=0` to test without ordering. A positive budget tests
 the existing address first, then stops at the first successful direct SSH,
 Naïve, VLESS and UDP check with the expected exit. Only three failed HTTPS
 connections (status 000), with working guest HTTPS, DNS and workstation ping,
-permit another order. Partial success, wrong exit, UDP failure, API errors,
-probe errors and stale inventory stop the run. The controller path is not a gate.
+permit another order. By default the workstation must ping the floating IP.
+If the floating IP is unreachable but the VM is healthy, `-e dyn_ping_primary=true`
+requires a ping to that VM's primary IP instead. Partial success, wrong exit,
+UDP failure, API errors, probe errors and stale inventory stop the run.
+The controller path is not a gate.
 
 [Cherry limits floating IP orders](https://www.cherryservers.com/knowledge/docs/networking/ip-addressing/floating-ip)
 to 24 per project per rolling 24 hours. Count **all** recent orders, including
@@ -161,23 +207,33 @@ count. Supply a conservative `dyn_orders_24h` before **each** run, without
 concurrent orders. The playbook reserves four slots; do not reuse an old count.
 
 ```sh
-node=dyn2
+node=dyn1
 run_node() {
   ansible-playbook -i hosts -i "infra/cherry-vpn/nodes/$node/private/inventory.yaml" \
-    --vault-password-file .ansible_pass "infra/cherry-vpn/$1.yaml" -e dyn_node="$node" \
-    -e dyn_check_from_workstation=true -e vpn_node_duckdns_from_workstation=true "${@:2}"
+    --vault-password-file .ansible_pass "infra/cherry-vpn/$1.yaml" -e dyn_node="$node" "${@:2}"
 }
 # Bash. Verify only; never orders an address.
 run_node rotate-ingress -e dyn_rotation_attempts=0
 
+# Retest private routes from the workstation and publish if at least one works. No orders.
+run_node publish -e dyn_publish_any=true
+
 # Example only: four recent orders and up to three new orders. Publish only on success.
-run_node rotate-ingress -e dyn_rotation_attempts=3 -e dyn_orders_24h=4 \
-  -e "dyn_confirm='rotate $node'" && run_node publish
+run_node rotate-ingress -e dyn_rotation_attempts=3 -e dyn_orders_24h=4 && run_node publish
 ```
 
 `publish.yaml` can also be run alone to retest and publish a verified export
 without changing infrastructure or the default. It checks the generated choices,
 including the workstation SSH and VLESS hops. Refresh remote profiles on devices.
+
+By default every route must pass. With `-e dyn_publish_any=true`, the workstation
+checks the private export before registration and the generated profile after
+publication. At least one **direct** SSH, Naïve or VLESS route must pass HTTPS
+and expected egress checks; VLESS also requires both UDP/STUN checks. A hop alone
+never counts. With no successes, registration and publication are skipped. With
+partial success, the full set of choices is published, including failed routes;
+review the per-route results. Rotation and retirement checks stay strict.
+
 If the budget is exhausted the last IP remains attached, **not** published;
 old profiles may point to a released address. Do not retry an uncertain apply.
 

@@ -20,7 +20,7 @@ def credentials():
         raise ValueError('Unexpected OpenSSL X25519 format')
     encode = lambda key: base64.urlsafe_b64encode(key).decode().rstrip('=')
     return {
-        'naive_username': 'vpn', 'naive_password': secrets.token_urlsafe(32),
+        'naive_password': secrets.token_urlsafe(32),
         'vless_uuid': str(uuid.uuid4()), 'reality_private_key': encode(private[-32:]),
         'reality_public_key': encode(public[-32:]), 'reality_short_id': secrets.token_hex(8),
     }

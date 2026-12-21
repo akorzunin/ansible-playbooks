@@ -3,7 +3,30 @@
 # inside each iteration, before planning or spending on another allocation.
 - name: Replace one ingress only if the previous probe did not pass
   when: not dyn_ingress_healthy | default(false) | bool
+  vars:
+    dyn_duckdns_updater: "{{ 'remote_workstation' if vpn_node_duckdns_from_workstation | bool else 'localhost' }}"
   block:
+    - name: Check DuckDNS HTTPS from the selected updater without sending the token
+      ansible.builtin.uri:
+        url: https://www.duckdns.org/
+        use_proxy: false
+        use_netrc: false
+        follow_redirects: none
+        timeout: 10
+      delegate_to: "{{ dyn_duckdns_updater }}"
+      vars:
+        ansible_connection: "{{ 'ssh' if dyn_duckdns_updater == 'remote_workstation' else 'local' }}"
+      become: false
+      register: dyn_duckdns_probe
+      failed_when: false
+
+    - name: Require a reachable DNS updater before replacing the ingress
+      ansible.builtin.assert:
+        that: dyn_duckdns_probe.status | default(0) == 200
+        fail_msg: >-
+          DuckDNS HTTPS failed from {{ dyn_duckdns_updater }}. No rotation was started for this attempt.
+          Use -e vpn_node_duckdns_from_workstation=false for the controller or true for the trusted workstation.
+
     - name: Review and apply a single encrypted rotation plan on the controller
       delegate_to: localhost
       become: false
@@ -33,6 +56,12 @@
             argv: [bash, "{{ playbook_dir }}/tofu.sh", --node, "{{ dyn_name }}", inventory]
           changed_when: true
 
+        - name: Append the released IPv4 to this node's private history
+          ansible.builtin.shell: |
+            umask 077
+            printf '%s\n' {{ dyn_previous_ip | quote }} >> {{ (dyn_private ~ '/previous-floating-ips.txt') | quote }}
+          changed_when: true
+
     - name: Use the new address without changing the SSH destination
       vars:
         dyn_applied: "{{ (lookup('ansible.builtin.file', dyn_private ~ '/inventory.yaml') | from_json).all.children.vpn_test.hosts[dyn_name] }}"
@@ -48,6 +77,10 @@
           ansible.builtin.set_fact:
             vpn_node_bind_address: "{{ dyn_applied.vpn_node_bind_address }}"
 
+    - name: Report the applied floating IPv4 before reconfiguring the guest
+      ansible.builtin.debug:
+        msg: "{{ dyn_name }} floating IPv4: {{ dyn_previous_ip }} -> {{ vpn_node_bind_address }}"
+
     - name: Persist and attach the new floating address
       ansible.builtin.import_tasks: floating-ingress.yaml
 
@@ -61,6 +94,5 @@
       ansible.builtin.include_role:
         name: vpn_node
 
-    - name: Verify the new ingress before considering any further order
+    - name: Test the new ingress from the workstation
       ansible.builtin.include_tasks: probe-ingress.yaml
-      when: dyn_rotation_attempts is defined

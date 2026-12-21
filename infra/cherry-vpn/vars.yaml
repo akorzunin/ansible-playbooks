@@ -4,4 +4,12 @@ dyn_name: "{{ dyn_node | default('dyn1') }}"
 # Keep the original dyn1 state, credentials and pins at their existing paths.
 dyn_root: "{{ playbook_dir if dyn_name == 'dyn1' else playbook_dir ~ '/nodes/' ~ dyn_name }}"
 dyn_private: "{{ dyn_root }}/private"
+# install.sh links this controller's nodes directory; ssh-sel.nu reads hosts without Jinja.
+dyn_shared_private: "~/.ssh/ansible-dyn/{{ dyn_name }}/private"
+dyn_shared_ssh_args: >-
+  {{ ansible_ssh_common_args | replace(dyn_private ~ '/known_hosts', dyn_shared_private ~ '/known_hosts') }}
 dyn_domain: "akorz-{{ dyn_name }}.duckdns.org"
+# Check the client path rather than the controller's network.
+dyn_check_from_workstation: true
+# The trusted workstation can reach DuckDNS even when the controller cannot.
+vpn_node_duckdns_from_workstation: true

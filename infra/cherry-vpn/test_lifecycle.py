@@ -182,7 +182,7 @@ class LifecycleOrderingTests(unittest.TestCase):
         # Exercise Ansible's actual include loop: all iterations can be queued before the first succeeds.
         guard, rotate = yaml.safe_load((PROJECT / 'rotate-ingress.yaml').read_text())
         once = yaml.safe_load((PROJECT / 'tasks/rotate-once.yaml').read_text())
-        probe = yaml.safe_load((PROJECT / 'tasks/probe-ingress.yaml').read_text())[-1]
+        report, _, probe = yaml.safe_load((PROJECT / 'tasks/probe-ingress.yaml').read_text())[-3:]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'ansible.cfg').write_text('[defaults]\n')
@@ -196,31 +196,76 @@ if [ "$2" = 9 ]; then echo 'unexpected error'; fi
 exit 1
 ''')
             probe['block'][0] = {'ansible.builtin.script': 'test.sh {{ orders | default(0) }} {{ works_at }}'}
-            del probe['rescue'][1]  # No network ping in offline tests.
-            (root / 'tasks/probe-ingress.yaml').write_text(yaml.safe_dump([probe]))
-            once[0]['block'] = [{'ansible.builtin.set_fact': {'orders': '{{ dyn_attempt }}'}},
-                                {'ansible.builtin.include_tasks': 'probe-ingress.yaml'}]
+            # Evaluate the real ping target without sending packets or contacting the workstation.
+            (root / 'hosts').write_text('localhost\ndyn2 ansible_host=192.0.2.2\n')
+            probe['rescue'][1] = {
+                'vars': {'target': probe['rescue'][1]['ansible.builtin.command']['argv'][-1]},
+                'ansible.builtin.assert': {'that': 'target == expected_ping'},
+            }
+            (root / 'tasks/probe-ingress.yaml').write_text(yaml.safe_dump([report, probe]))
+            (root / 'tasks/check-exit.yaml').write_text(yaml.safe_dump([
+                {'ansible.builtin.assert': {'that': 'dyn_check_report_only | bool',
+                                            'success_msg': 'Informational workstation check'}},
+            ]))
+            # Stub only the HTTP response and provider actions, keeping the pre-order DNS guard.
+            self.assertEqual(once[0]['block'][0]['ansible.builtin.uri']['url'], 'https://www.duckdns.org/')
+            steps = once[0]['block']
+            log_ip = next(t for t in steps if 'ansible.builtin.debug' in t)
+            history = root / 'nodes/dyn2/private/previous-floating-ips.txt'
+            history.parent.mkdir(parents=True)
+            append_ip = next(t for t in steps[2]['block'] if 'ansible.builtin.shell' in t)
+            once[0]['block'] = [steps[1],
+                                {'name': 'Order an IP', 'ansible.builtin.set_fact': {
+                                    'orders': '{{ dyn_attempt }}', 'dyn_previous_ip': '192.0.2.{{ dyn_attempt + 2 }}'}},
+                                append_ip, log_ip, steps[-1]]
             (root / 'tasks/rotate-once.yaml').write_text(yaml.safe_dump(once))
             play = {'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
-                    'vars': {'dyn_name': 'dyn2', 'vpn_node_bind_address': '192.0.2.1', 'dyn_confirm': 'rotate dyn2',
+                    'vars_files': [str(PROJECT / 'vars.yaml')],
+                    'vars': {'dyn_node': 'dyn2', 'vpn_node_bind_address': '192.0.2.1',
                              'dyn_tracked_resources': {'stdout_lines': []}, 'dyn_rotation_attempts': 3},
                     'tasks': [guard['tasks'][2], *rotate['tasks'][1:-1],
                               {'ansible.builtin.debug': {'msg': 'orders={{ orders | default(0) }}'}},
                               rotate['tasks'][-1]]}
             path = root / 'search.yaml'
             path.write_text(yaml.safe_dump([play]))
-            for recent, works_at, expected in [(17, 0, 0), (17, 1, 1), (17, 4, 3), (18, 1, None), (17, 9, None)]:
-                with self.subTest(recent=recent, works_at=works_at):
+            released = []
+            for recent, works_at, dns_status, expected in (
+                (17, 0, -1, 0), (17, 1, 200, 1), (17, 4, 200, 3), (18, 1, 200, None),
+                (17, 9, 200, None), (17, 1, -1, None),
+            ):
+                with self.subTest(recent=recent, works_at=works_at, dns_status=dns_status):
+                    inputs = {'dyn_orders_24h': recent, 'works_at': works_at, 'expected_ping': '192.0.2.1',
+                              'dyn_duckdns_probe': {'status': dns_status}}
+                    if works_at == 1:
+                        inputs.update(dyn_ping_primary=True, expected_ping='192.0.2.2')
                     result = subprocess.run(
-                        ['ansible-playbook', '-i', 'localhost,', str(path), '-e',
-                         json.dumps({'dyn_orders_24h': recent, 'works_at': works_at})],
+                        ['ansible-playbook', '-i', str(root / 'hosts'), str(path), '-e', json.dumps(inputs)],
                         env={**os.environ, 'ANSIBLE_CONFIG': str(root / 'ansible.cfg')},
                         capture_output=True, text=True, timeout=30)
                     self.assertEqual(result.returncode == 0, expected in (0, 1), result.stdout + result.stderr)
+                    self.assertNotIn('Informational workstation check', result.stdout)
                     if expected is not None:
                         self.assertIn(f'orders={expected}', result.stdout)
+                        released.extend(f'192.0.2.{i + 3}' for i in range(expected))
                     else:
                         self.assertNotIn('orders=', result.stdout)
+                        if dns_status == -1:
+                            self.assertIn('DuckDNS HTTPS failed from remote_workstation', result.stdout)
+                            self.assertNotIn('TASK [Order an IP]', result.stdout)
+                    self.assertEqual(history.read_text().splitlines() if history.exists() else [], released)
+
+            del play['vars']['dyn_rotation_attempts']
+            play['vars']['dyn_duckdns_probe'] = {'status': 200}
+            path.write_text(yaml.safe_dump([play]))
+            result = subprocess.run(['ansible-playbook', '-i', str(root / 'hosts'), str(path)],
+                                    env={**os.environ, 'ANSIBLE_CONFIG': str(root / 'ansible.cfg')},
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('dyn2 floating IPv4: 192.0.2.3 -> 192.0.2.1', result.stdout)
+            self.assertIn('Informational workstation check', result.stdout)
+            self.assertIn('orders=1', result.stdout)
+            self.assertEqual(history.read_text().splitlines(), [*released, '192.0.2.3'])
+            self.assertEqual(history.stat().st_mode & 0o777, 0o600)
 
     @unittest.skipUnless(shutil.which('ansible-playbook'), 'Ansible required')
     def test_region_move_preserves_inputs_and_requires_empty_state(self):
@@ -269,7 +314,7 @@ exit 1
                 self.assertEqual(flags, [] if expected == 'true' else ['-var=allocation_checks=false'])
 
     @unittest.skipUnless(shutil.which('ansible-playbook'), 'Ansible required')
-    def test_plan_gate_requires_exact_node_and_operation_for_noninteractive_runs(self):
+    def test_only_rotation_can_run_without_approval(self):
         # Exercise the real approval tasks against a harmless fake wrapper.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -282,15 +327,21 @@ exit 1
                                                      'dyn_tracked_resources': {'stdout_lines': []}}, 'tasks': tasks}]
             path = root / 'gate.yaml'
             path.write_text(yaml.safe_dump(play))
-            for approval in (None, 'destroy dyn2', 'deploy dyn1', 'deploy dyn2'):
-                args = ['-e', json.dumps({'dyn_confirm': approval})] if approval else []
+            for operation, approval, allowed in (
+                ('deploy', None, False), ('deploy', 'destroy dyn2', False), ('deploy', 'deploy dyn1', False),
+                ('deploy', 'deploy dyn2', True), ('destroy', None, False), ('rotate', None, True),
+                ('rotate', 'rotate dyn1', False),
+            ):
+                args = ['-e', 'dyn_operation=' + operation]
+                if approval:
+                    args.extend(['-e', json.dumps({'dyn_confirm': approval})])
                 result = subprocess.run(
                     ['ansible-playbook', '-i', 'localhost,', str(path), *args], stdin=subprocess.DEVNULL,
                     env={**os.environ, 'ANSIBLE_CONFIG': str(root / 'ansible.cfg')},
                     capture_output=True, text=True, timeout=30,
                 )
-                with self.subTest(approval=approval):
-                    if approval == 'deploy dyn2':
+                with self.subTest(operation=operation, approval=approval):
+                    if allowed:
                         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     else:
                         self.assertNotEqual(result.returncode, 0, result.stdout)

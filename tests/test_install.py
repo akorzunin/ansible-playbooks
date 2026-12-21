@@ -22,9 +22,10 @@ class InstallTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.repo = self.root / "checkout"
         self.cherry = self.repo / "infra/cherry-vpn"
-        self.cherry.mkdir(parents=True)
+        (self.cherry / 'nodes').mkdir(parents=True)
         shutil.copyfile(INSTALLER, self.repo / "install.sh")
         self.home = self.root / "home"
+        self.nodes_link = self.home / '.ssh/ansible-dyn'
         self.dropbox = self.home / "Dropbox/ssh"
         self.dropbox.mkdir(parents=True)
         for name in ("hosts", "external_vars.yml"):
@@ -54,11 +55,26 @@ class InstallTests(unittest.TestCase):
             self.assertEqual((self.repo / name).readlink(), self.dropbox / name)
         for name in ("cherry-token.vault", "terraform.tfvars"):
             self.assertEqual((self.cherry / name).readlink(), shared / name)
+        self.assertEqual(self.nodes_link.readlink(), self.cherry / 'nodes')
+        self.assertEqual(self.nodes_link.parent.stat().st_mode & 0o777, 0o700)
+
+    def test_refuses_conflicting_local_nodes_link_before_migration(self):
+        self.shared_cherry()
+        self.nodes_link.parent.mkdir()
+        other = self.root / 'other checkout'
+        other.mkdir()
+        self.nodes_link.symlink_to(other)
+        result = self.run_install('--migrate')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(self.nodes_link), result.stderr)
+        self.assertEqual(self.nodes_link.readlink(), other)
+        self.assertFalse((self.repo / 'hosts').exists())
 
     def test_ansible_only_install(self):
         result = self.run_install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Skipping OpenTofu links", result.stdout)
+        self.assertFalse(self.nodes_link.is_symlink())
         self.assertFalse((self.cherry / "terraform.tfvars").exists())
 
     def test_relative_override_with_spaces(self):
@@ -150,11 +166,14 @@ class InstallTests(unittest.TestCase):
         self.assertEqual((self.dropbox / "playbooks/3proxy").stat().st_mode & 0o777, 0o700)
 
         self.repo = self.root / "second checkout"
-        self.repo.mkdir()
+        (self.repo / 'infra/cherry-vpn/nodes').mkdir(parents=True)
+        self.env['HOME'] = str(self.root / 'second home')
+        self.env['DROPBOX_SSH_DIR'] = str(self.dropbox)
         shutil.copyfile(INSTALLER, self.repo / "install.sh")
         for _ in range(2):
             result = self.run_install()
             self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((Path(self.env['HOME']) / '.ssh/ansible-dyn').readlink(), self.repo / 'infra/cherry-vpn/nodes')
         for name in names:
             self.assertEqual((self.repo / name).read_text(), "local fixture\n")
             self.assertTrue((self.repo / name).is_symlink())

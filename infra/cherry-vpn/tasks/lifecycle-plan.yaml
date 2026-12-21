@@ -36,13 +36,13 @@
     prompt: >-
       Check {{ dyn_name }}'s project, region, plan and account price above.
       {{ 'Billing starts at apply, even if setup fails. Any floating IP is EXTRA, not included in the compute quote.' if dyn_operation == 'deploy'
-         else 'Rotation releases the previous IP. Both IPs bill during overlap. Clients must refresh.' if dyn_operation == 'rotate'
          else 'Profiles and monitoring will be retired before deletion; clients must refresh.' }}
       Type '{{ dyn_operation }} {{ dyn_name }}' to continue, anything else to abort
   register: dyn_approval
-  when: dyn_confirm is not defined
+  when: dyn_operation != 'rotate' and dyn_confirm is not defined
 
 - name: Require approval for this exact operation and node
   ansible.builtin.assert:
     that: dyn_confirm | default(dyn_approval.user_input | default('')) == dyn_operation ~ ' ' ~ dyn_name
     fail_msg: Not approved; no apply or profile changes were performed.
+  when: dyn_operation != 'rotate' or dyn_confirm is defined

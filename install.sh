@@ -89,6 +89,16 @@ if [[ -d "$dropbox_ssh_dir/cherry-vpn" || "$migrate" == true &&
     for file in cherry-token.vault terraform.tfvars; do
         check_file "infra/cherry-vpn/$file" "cherry-vpn/$file" true
     done
+
+    # Both Ansible and ssh-sel.nu read these paths. Keep the checkout out of shared hosts.
+    nodes="$repo_dir/infra/cherry-vpn/nodes"
+    link="$HOME/.ssh/ansible-dyn"
+    if [[ ( -e "$link" || -L "$link" ) && ! ( -L "$link" && "$link" -ef "$nodes" ) ]]; then
+        printf 'Refusing to replace existing path: %s\n' "$link" >&2
+        exit 1
+    fi
+    sources+=("$nodes")
+    targets+=("$link")
 else
     printf 'Skipping OpenTofu links: %s/cherry-vpn not found.\n' "$dropbox_ssh_dir"
 fi

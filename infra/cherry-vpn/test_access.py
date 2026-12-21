@@ -1,6 +1,7 @@
 """Verify replacement refreshes manual SSH access without touching real inventories."""
 import json
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import tempfile
@@ -47,7 +48,7 @@ class CherryAccessTests(unittest.TestCase):
         task = next(task for task in plays[1]["pre_tasks"] if 'ansible.builtin.blockinfile' in task)
         self.assertEqual(task["delegate_to"], "localhost")
         self.assertFalse(task["become"])
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(prefix='new checkout ') as directory:
             root = Path(directory)
             project = root / "infra/cherry-vpn"
             project.mkdir(parents=True)
@@ -61,12 +62,12 @@ class CherryAccessTests(unittest.TestCase):
             playbook.write_text(yaml.safe_dump([{
                 "name": "Offline access persistence", "hosts": "localhost",
                 "connection": "local", "gather_facts": False,
-                "vars": {"dyn_name": "dyn1"}, "tasks": [task],
+                "vars_files": [str(PROJECT / 'vars.yaml')], "tasks": [task],
             }]))
             variables = {
                 "ansible_host": "192.0.2.1", "ansible_user": "vpnadmin",
-                "ansible_ssh_private_key_file": "/private/admin",
-                "ansible_ssh_common_args": "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=/private/known_hosts",
+                "ansible_ssh_private_key_file": str(project / 'private/ssh/admin'),
+                "ansible_ssh_common_args": f"-o StrictHostKeyChecking=yes -o UserKnownHostsFile='{project}/private/known_hosts'",
             }
 
             def persist():
@@ -81,8 +82,8 @@ class CherryAccessTests(unittest.TestCase):
             first = source.read_text()
             persist()
             self.assertEqual(source.read_text(), first)
-            variables.update(ansible_host="192.0.2.2", ansible_ssh_private_key_file="/new path/admin",
-                             ansible_ssh_common_args="-o StrictHostKeyChecking=yes -o UserKnownHostsFile='/new path/known_hosts'")
+            variables['ansible_host'] = '192.0.2.2'
+            variables['ansible_ssh_common_args'] += " -o 'ProxyCommand=nc -X connect -x 127.0.0.1:12334 %h %p'"
             persist()
             saved = source.read_text()
             self.assertTrue((root / "hosts").is_symlink())
@@ -92,8 +93,15 @@ class CherryAccessTests(unittest.TestCase):
             # Ignore the unrelated Vault-tagged prefix, which must remain byte-for-byte intact.
             host = yaml.safe_load(saved[len(original):])["bootstrap_dyn1"]["hosts"]["dyn1"]
             self.assertEqual(host["ansible_port"], 22)
-            for key, value in variables.items():
-                self.assertEqual(host[key], value)
+            self.assertEqual(host['ansible_host'], '192.0.2.2')
+            self.assertEqual(host['ansible_user'], 'vpnadmin')
+            self.assertTrue(host['ansible_host_key_checking'])
+            self.assertNotIn(str(root), saved)
+            self.assertEqual(host['ansible_ssh_private_key_file'], '~/.ssh/ansible-dyn/dyn1/private/ssh/admin')
+            self.assertEqual(shlex.split(host['ansible_ssh_common_args']), [
+                '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=~/.ssh/ansible-dyn/dyn1/private/known_hosts',
+                '-o', 'ProxyCommand=nc -X connect -x 127.0.0.1:12334 %h %p',
+            ])
 
 
 if __name__ == "__main__":

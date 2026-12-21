@@ -30,7 +30,7 @@
 - name: Require persistent Vault credentials before changing the node
   ansible.builtin.assert:
     that:
-      - vpn_node_credentials.naive_username is match('^[a-zA-Z0-9_-]+$')
+      - vpn_node_naive_username is match('^[a-zA-Z0-9_-]+$')
       - vpn_node_credentials.naive_password is match('^[a-zA-Z0-9_-]{24,}$')
       - vpn_node_credentials.vless_uuid is match('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
       - vpn_node_credentials.reality_private_key is match('^[a-zA-Z0-9_-]{43}$')

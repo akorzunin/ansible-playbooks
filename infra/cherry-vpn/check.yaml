@@ -1,0 +1,27 @@
+---
+- name: Check private VPN routes from the workstation without publishing
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars_files: [vars.yaml]
+  vars:
+    dyn_protocol: all
+  tasks:
+    - name: Require a workstation check of a supported protocol
+      ansible.builtin.assert:
+        that:
+          - dyn_check_from_workstation | bool
+          - dyn_protocol in ['all', 'ssh', 'naive', 'vless']
+
+    - name: Reject stale exports before selecting a route
+      ansible.builtin.import_tasks: tasks/validate-export.yaml
+
+    - name: Send only the selected private routes to the workstation
+      ansible.builtin.import_tasks: tasks/check-exit.yaml
+      vars:
+        dyn_check_node: "{{ dyn_name }}"
+        dyn_export: "{{ lookup('ansible.builtin.file', dyn_private ~ '/' ~ dyn_name ~ '-outbounds.json') | from_json }}"
+        dyn_check_content: >-
+          {{ (dyn_export if dyn_protocol == 'all' else
+              dyn_export | selectattr('tag', 'equalto', dyn_name ~ '-' ~ dyn_protocol) | list) | to_json }}

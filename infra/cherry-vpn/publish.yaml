@@ -15,6 +15,7 @@
       vars:
         dyn_check_node: "{{ dyn_name }}"
         dyn_check_input: "{{ dyn_private }}/{{ dyn_name }}-outbounds.json"
+        dyn_check_any_direct: "{{ dyn_publish_any | default(false) }}"
 
     - name: Register only this node while preserving unrelated exits and enrollment tokens
       ansible.builtin.command:
@@ -46,6 +47,7 @@
       vars:
         dyn_check_node: "{{ dyn_name }}"
         dyn_check_input: "{{ playbook_dir }}/../../playbooks/sing-box-configs/private/linux.json"
+        dyn_check_any_direct: "{{ dyn_publish_any | default(false) }}"
 
     - name: Explain the client refresh boundary
       ansible.builtin.debug:

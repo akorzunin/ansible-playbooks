@@ -2,6 +2,8 @@
 # Required credentials come from a shared Vault, never freshly generated per node.
 vpn_node_domain: ""
 vpn_node_duckdns_token: "{{ DUCKDNS_TOKEN | default('') | trim }}"
+# Ansible masks every occurrence of strings loaded from Vault, even in role names.
+vpn_node_naive_username: "{{ vpn_node_credentials.naive_username | default('vpn') }}"
 vpn_node_name: "{{ inventory_hostname }}"
 vpn_node_public_address: "{{ ansible_host }}"
 vpn_node_reality_server_name: "{{ vpn_node_domain }}"

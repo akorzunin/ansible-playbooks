@@ -139,6 +139,11 @@ def main():
     parser.add_argument('--node', required=True)
     parser.add_argument('--expected-ip', required=True)
     parser.add_argument('--udp', action='store_true', help='Also check VLESS/Hysteria UDP relay with two STUN servers')
+    policy = parser.add_mutually_exclusive_group()
+    policy.add_argument('--any-direct', action='store_true',
+                        help='Test all routes but require only one working direct SSH, Naive or VLESS route')
+    policy.add_argument('--report-only', action='store_true',
+                        help='Report each route without failing on connectivity after a manual IP rotation')
     args = parser.parse_args()
     os.umask(0o077)
     ipaddress.ip_address(args.expected_ip)
@@ -149,11 +154,20 @@ def main():
     outbounds = connections(json.loads(args.input.read_text()), args.node)
     managed = {args.node + '-' + kind for kind in
                ('ssh', 'naive', 'vless', 'hysteria2', 'vless-via-naive', 'ssh-via-workstation', 'vless-via-workstation')}
-    routes = [o['tag'] for o in outbounds if o['tag'] in managed]
+    routes = [o for o in outbounds if o['tag'] in managed]
     if not routes:
         parser.error('No node connections to check')
-    results = [check(outbounds, tag, args.expected_ip, args.udp) for tag in routes]
-    return 0 if all(results) else 1
+    results = [check(outbounds, o['tag'], args.expected_ip, args.udp) for o in routes]
+    if not (args.any_direct or args.report_only):
+        return 0 if all(results) else 1
+    direct = {args.node + '-' + kind for kind in ('ssh', 'naive', 'vless')}
+    working = []
+    for route, passed in zip(routes, results):
+        tag = route['tag']
+        print(f'{tag}: {"PASS" if passed else "FAIL"}')
+        if passed and tag in direct and 'detour' not in route:
+            working.append(tag)
+    return 0 if args.report_only or working else 1
 
 
 if __name__ == '__main__':

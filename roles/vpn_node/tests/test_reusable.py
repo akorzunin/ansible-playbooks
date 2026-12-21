@@ -157,6 +157,30 @@ class ReusableTests(unittest.TestCase):
                 udp_socket.return_value.__enter__.return_value = udp
                 self.assertEqual(checker.stun(12340, 'stun.example.org', 3478, ip), result)
 
+    def test_route_policies_check_every_route_and_never_count_a_hop_as_direct(self):
+        routes = [{'type': kind, 'tag': 'dyn1-' + kind} for kind in ('ssh', 'naive', 'vless')]
+        routes.append({'type': 'ssh', 'tag': 'dyn1-ssh-via-workstation', 'detour': 'workstation-hop'})
+        argv = ['check.py', '--input', 'fixture.json', '--node', 'dyn1', '--expected-ip', '192.0.2.1', '--udp']
+        for flags, results, expected in [
+            ([], [True, False, False, True], 1),
+            (['--report-only'], [False, False, False, False], 0),
+            (['--report-only'], [True, False, False, False], 0),
+            (['--any-direct'], [False, False, False, False], 1),
+            (['--any-direct'], [False, False, False, True], 1),
+            (['--any-direct'], [True, False, False, False], 0),
+            (['--any-direct'], [False, False, True, False], 0),
+        ]:
+            with self.subTest(flags=flags, results=results), patch('sys.argv', argv + flags), \
+                    patch.object(checker.os, 'umask'), patch.object(Path, 'is_file', return_value=True), \
+                    patch.object(Path, 'read_text', return_value=json.dumps({'outbounds': routes})), \
+                    patch.object(checker, 'check', side_effect=results) as probe, patch('builtins.print') as output:
+                self.assertEqual(checker.main(), expected)
+                if flags == ['--report-only']:
+                    for route, passed in zip(routes, results):
+                        output.assert_any_call(f'{route["tag"]}: {"PASS" if passed else "FAIL"}')
+                self.assertEqual([call.args[1] for call in probe.call_args_list], [o['tag'] for o in routes])
+                self.assertTrue(all(call.args[3] for call in probe.call_args_list))
+
     def test_checker_derives_chain_without_mutating_export(self):
         original = [{'type': kind, 'tag': 'ge2-' + kind} for kind in ['ssh', 'naive', 'vless', 'hysteria2']]
         before = json.dumps(original)

@@ -18,16 +18,24 @@ class CherryMonitoringTests(unittest.TestCase):
         block = task["ansible.builtin.blockinfile"]["block"]
         env = jinja2.Environment(undefined=jinja2.StrictUndefined)
         env.filters["to_json"] = json.dumps
-        rendered = env.from_string(block).render(
+        defaults = yaml.safe_load((PROJECT / 'vars.yaml').read_text())
+        context = dict(
             dyn_name="dyn2", inventory_hostname="dyn2", ansible_host="192.0.2.10",
-            ansible_ssh_private_key_file="/private/admin", ansible_ssh_common_args="-o StrictHostKeyChecking=yes",
+            dyn_private="/checkout/infra/cherry-vpn/nodes/dyn2/private",
+            ansible_ssh_common_args="-o StrictHostKeyChecking=yes -o UserKnownHostsFile=/checkout/infra/cherry-vpn/nodes/dyn2/private/known_hosts",
             monitoring_workstation_allowed_sources=["198.51.100.5/32"],
         )
+        for name in ('dyn_shared_private', 'dyn_shared_ssh_args'):
+            context[name] = env.from_string(defaults[name]).render(context)
+        rendered = env.from_string(block).render(context)
         overlay = yaml.safe_load((ROOT / "hosts.example.yml").read_text() + "\n" + rendered)
         cherry = overlay["dyn2_monitoring"]["children"]["monitored_nodes"]["hosts"]["dyn2"]
         self.assertEqual(cherry["monitoring_node"], "dyn2")
         self.assertTrue(cherry["monitoring_availability_alert"])
         self.assertEqual(cherry["ansible_user"], "vpnadmin")
+        self.assertEqual(cherry['ansible_ssh_private_key_file'], '~/.ssh/ansible-dyn/dyn2/private/ssh/admin')
+        self.assertEqual(cherry['ansible_ssh_common_args'],
+                         '-o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/ansible-dyn/dyn2/private/known_hosts')
         self.assertNotIn("cherry_probe", overlay)
 
     def test_verification_requires_host_and_container_metrics(self):
