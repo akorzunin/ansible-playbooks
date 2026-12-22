@@ -91,6 +91,12 @@ resume a deployment. Once resources exist, rerun only `provision.yaml` without
 `dyn_region`; it uses the saved inputs and existing pins. Refresh clients after
 publication. The default stays on the surviving exit.
 
+When a node is recreated through `provision.yaml`, the shared `hosts` records
+are refreshed with the new management IP and public host key from applied state
+as part of deployment. Other controllers pick up both on the next Dropbox sync;
+there is no local `known_hosts` entry to replace. Floating-ingress rotation does
+not change the management address or host key.
+
 ## Optional floating VPN ingress
 
 For a new dedicated VPN node, add `"floating_ingress": true` to its ignored

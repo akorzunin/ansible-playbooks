@@ -66,14 +66,26 @@ bash infra/cherry-vpn/tofu.sh test
 ## SSH from a different checkout
 
 Run `bash install.sh` once on **each controller** with Cherry inputs. It links
-`~/.ssh/ansible-dyn` to this checkout's `infra/cherry-vpn/nodes/` so Ansible
-and `ssh-sel.nu` can use the same `hosts` without sharing absolute paths.
-`nodes/dyn1/private` already points to the original `private/` directory.
+`~/.ssh/ansible-dyn` to the checkout for the local administrator identity.
 If you move the checkout, verify and remove the old symlink before reinstalling.
-The link does not copy keys or update stale host pins. After restoring the
-current encrypted state and keys as below, regenerate pins with
-`bash infra/cherry-vpn/tofu.sh --node dyn1 inventory` (substitute the node name).
-Use `-i hosts` for normal administrator access, not the bootstrap inventory.
+Restore the SSH key from Vault on each trusted controller; do not copy it to Dropbox.
+
+```sh
+ansible-playbook -i localhost, --vault-password-file .ansible_pass \
+  infra/cherry-vpn/restore-keys.yaml -e dyn_node=dyn1
+ssh-sel.nu ./hosts --host dyn1
+```
+
+The shared access and monitoring records carry the **public** host pin from
+applied state. OpenSSH 8.5+ uses `KnownHostsCommand` with `/bin/echo`; strict
+checking still rejects unknown or changed keys. You do not need OpenTofu state
+or a separate `known_hosts` file for those records. If the record specifies a
+`ProxyCommand`, the proxy must also be reachable from this machine.
+
+Older records with a `known_hosts` path still need the local pin: restore the
+current encrypted state and run `bash infra/cherry-vpn/tofu.sh --node dyn1 inventory`.
+The next verified deployment refreshes the shared records. Use `-i hosts` for
+normal administrator access, not the bootstrap inventory.
 
 ## Encrypted state and controller handoff
 

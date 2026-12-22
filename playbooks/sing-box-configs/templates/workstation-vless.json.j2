@@ -1,11 +1,27 @@
 {% set rules = [] %}
-{% if relay_destinations %}
-{% set _ = rules.append({
-    'network': 'tcp', 'port': 8443,
-    'ip_cidr': relay_destinations | map(attribute='server') | map('regex_replace', '$', '/32') | list,
-    'action': 'route', 'outbound': 'exit'
-}) %}
+{% set outbounds = [{'type': 'direct', 'tag': 'exit'}] %}
+{% for destination in relay_destinations %}
+{% set node = destination.tag.split('-')[0] %}
+{% set via = 'exit' %}
+{% if node in relay_carriers %}
+{% set kind = relay_carriers[node] %}
+{% set via = node ~ '-' ~ kind %}
+{% set candidates = relay_outbounds | selectattr('tag', 'equalto', via) | selectattr('type', 'equalto', kind)
+    | rejectattr('detour', 'defined') %}
+{% if kind == 'ssh' %}
+{% set carrier = candidates | selectattr('server_port', 'equalto', 2222) | selectattr('host_key') | first %}
+{% else %}
+{% set carrier = candidates | selectattr('server_port', 'equalto', 443) | selectattr('tls.enabled')
+    | selectattr('tls.server_name') | selectattr('tls.insecure', 'undefined') | first %}
 {% endif %}
+{# Pin the carrier to the same ingress IP while retaining its host key or TLS name. #}
+{% set _ = outbounds.append(dict(carrier, server=destination.server)) %}
+{% endif %}
+{% set _ = rules.append({
+    'network': 'tcp', 'port': 8443, 'ip_cidr': [destination.server ~ '/32'],
+    'action': 'route', 'outbound': via
+}) %}
+{% endfor %}
 {{ {
     'log': {'level': 'warn'},
     'inbounds': [{
@@ -21,6 +37,6 @@
             }
         }
     }],
-    'outbounds': [{'type': 'direct', 'tag': 'exit'}],
+    'outbounds': outbounds,
     'route': {'rules': rules + [{'action': 'reject'}]}
 } | to_nice_json }}

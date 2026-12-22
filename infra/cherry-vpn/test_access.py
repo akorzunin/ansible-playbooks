@@ -70,7 +70,11 @@ class CherryAccessTests(unittest.TestCase):
                 "ansible_ssh_common_args": f"-o StrictHostKeyChecking=yes -o UserKnownHostsFile='{project}/private/known_hosts'",
             }
 
-            def persist():
+            known_hosts = project / 'private/known_hosts'
+            known_hosts.parent.mkdir()
+
+            def persist(key):
+                known_hosts.write_text(f"{variables['ansible_host']} ssh-ed25519 {key} fixture-comment\n")
                 result = subprocess.run(
                     ["ansible-playbook", "-i", "localhost,", str(playbook), "-e", json.dumps(variables)],
                     env={**os.environ, "ANSIBLE_CONFIG": str(config)},
@@ -78,18 +82,19 @@ class CherryAccessTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-            persist()
+            persist('old-key')
             first = source.read_text()
-            persist()
+            persist('old-key')
             self.assertEqual(source.read_text(), first)
             variables['ansible_host'] = '192.0.2.2'
             variables['ansible_ssh_common_args'] += " -o 'ProxyCommand=nc -X connect -x 127.0.0.1:12334 %h %p'"
-            persist()
+            persist('new-key')
             saved = source.read_text()
             self.assertTrue((root / "hosts").is_symlink())
             self.assertTrue(saved.startswith(original))
             self.assertEqual(saved.count("# BEGIN ANSIBLE BOOTSTRAP dyn1"), 1)
             self.assertNotIn("192.0.2.1", saved)
+            self.assertNotIn('old-key', saved)
             # Ignore the unrelated Vault-tagged prefix, which must remain byte-for-byte intact.
             host = yaml.safe_load(saved[len(original):])["bootstrap_dyn1"]["hosts"]["dyn1"]
             self.assertEqual(host["ansible_port"], 22)
@@ -99,8 +104,10 @@ class CherryAccessTests(unittest.TestCase):
             self.assertNotIn(str(root), saved)
             self.assertEqual(host['ansible_ssh_private_key_file'], '~/.ssh/ansible-dyn/dyn1/private/ssh/admin')
             self.assertEqual(shlex.split(host['ansible_ssh_common_args']), [
-                '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=~/.ssh/ansible-dyn/dyn1/private/known_hosts',
+                '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=none',
                 '-o', 'ProxyCommand=nc -X connect -x 127.0.0.1:12334 %h %p',
+                '-o', 'GlobalKnownHostsFile=none',
+                '-o', 'KnownHostsCommand=/bin/echo 192.0.2.2 ssh-ed25519 new-key',
             ])
 
 

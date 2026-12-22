@@ -6,8 +6,12 @@ dyn_root: "{{ playbook_dir if dyn_name == 'dyn1' else playbook_dir ~ '/nodes/' ~
 dyn_private: "{{ dyn_root }}/private"
 # install.sh links this controller's nodes directory; ssh-sel.nu reads hosts without Jinja.
 dyn_shared_private: "~/.ssh/ansible-dyn/{{ dyn_name }}/private"
+# Publish only the applied public host pin, so the shared inventory needs no local known_hosts.
+dyn_shared_host_pin: "{{ lookup('ansible.builtin.file', dyn_private ~ '/known_hosts').split()[:3] | join(' ') }}"
 dyn_shared_ssh_args: >-
-  {{ ansible_ssh_common_args | replace(dyn_private ~ '/known_hosts', dyn_shared_private ~ '/known_hosts') }}
+  {{ ansible_ssh_common_args | replace(dyn_private ~ '/known_hosts', 'none') }}
+  -o GlobalKnownHostsFile=none
+  -o {{ ('KnownHostsCommand=/bin/echo ' ~ dyn_shared_host_pin) | quote }}
 dyn_domain: "akorz-{{ dyn_name }}.duckdns.org"
 # Check the client path rather than the controller's network.
 dyn_check_from_workstation: true

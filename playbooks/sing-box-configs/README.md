@@ -246,6 +246,28 @@ ingress, republish and refresh clients; check the full chain with `check.py --ud
 using the node's egress IP, which may differ from its ingress. A valid TLS
 certificate on the workstation alone does not prove exit connectivity.
 
+**Alternative WS → exit transport.** The relay normally connects directly to
+TCP/8443. If that path stalls, the workstation can instead carry the same inner
+VLESS session through the exit's pinned SSH tunnel (TCP/2222) or Naïve proxy
+(TCP/443). This affects only `dynN-vless-via-workstation`, not the direct routes,
+SSH hop, client profile or workstation's own proxy. UDP still travels inside
+VLESS; loss on the shared TCP connection can stall multiple streams.
+
+From the repo root, with the current published `private/linux.json`, run:
+
+```sh
+ansible-playbook -i hosts --vault-password-file .ansible_pass \
+  playbooks/sing-box-configs/workstation-vless.yaml -e '{"relay_carriers":{"dyn1":"ssh"}}'
+```
+
+This recreates the relay and briefly interrupts existing VLESS hops. Use `naive`
+instead of `ssh` to test Naïve. Omit the override to restore direct forwarding.
+Pass the same override during publication to retain it. The relay still accepts
+only the published exit IPs on TCP/8443. It dials the selected carrier on the
+same IP, retaining the SSH host key or TLS name. No automatic fallback occurs.
+Verify repeated HTTPS transfers, expected exit IP and STUN from a client; the
+playbook's TLS check alone only verifies the workstation listener.
+
 The Vault also contains a pinned `workstation-hop` SSH outbound in `extra_outbounds`.
 When it is present, generation clones each non-detoured SSH exit (including nodes
 supplied through `--extra-outbounds-file`) as `<tag>-via-workstation`, preserving
