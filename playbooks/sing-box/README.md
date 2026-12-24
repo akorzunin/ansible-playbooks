@@ -4,10 +4,10 @@ Replaces V2RayA and its obsolete NT1 SSH tunnel with the pinned sing-box 1.14.4
 container, following the migration in `../aurora-devops/playbooks/sing-box/`.
 The default **`dyn1-vless`** exit on `remote_workstation` goes through the
 [workstation relay](../sing-box-configs/README.md#workstation-hops)
-via `host.docker.internal:443`. The relay currently carries dyn1 over SSH. This
-reuses its existing session when direct TCP/8443 and new SSH sessions stall.
-There is no direct fallback. A relay restart can lose the working SSH session;
-verify fresh connectivity before restarting or republishing it. Redeploy this
+via `host.docker.internal:443`. The relay uses the forwarding-only `vpnprobe`
+account on dyn1's primary address (TCP/22), not its floating SSH endpoint.
+There is no direct fallback. Verify fresh connectivity before restarting or
+republishing the relay. Redeploy this
 proxy after ingress rotation: it uses a snapshot of the exit address.
 No TUN, host routing changes, panel, host networking or NET_ADMIN are needed.
 

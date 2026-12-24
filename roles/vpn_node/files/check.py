@@ -10,6 +10,7 @@ import re
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -140,6 +141,7 @@ def main():
     parser.add_argument('--expected-ip', required=True)
     parser.add_argument('--udp', action='store_true', help='Also check VLESS/Hysteria UDP relay with two STUN servers')
     policy = parser.add_mutually_exclusive_group()
+    policy.add_argument('--tag', help='Require this specific route belonging to the selected node')
     policy.add_argument('--any-direct', action='store_true',
                         help='Test all routes but require only one working direct SSH, Naive or VLESS route')
     policy.add_argument('--report-only', action='store_true',
@@ -149,12 +151,18 @@ def main():
     ipaddress.ip_address(args.expected_ip)
     if not re.fullmatch(r'[a-z][a-z0-9-]{0,62}', args.node):
         parser.error('Invalid node name')
-    if not args.input.is_file():
-        parser.error(f'Client export not found: {args.input}; complete VPN deployment before running checks')
-    outbounds = connections(json.loads(args.input.read_text()), args.node)
+    if args.input == Path('-'):
+        data = json.load(sys.stdin)
+    else:
+        if not args.input.is_file():
+            parser.error(f'Client export not found: {args.input}; complete VPN deployment before running checks')
+        data = json.loads(args.input.read_text())
+    outbounds = connections(data, args.node)
     managed = {args.node + '-' + kind for kind in
                ('ssh', 'naive', 'vless', 'hysteria2', 'vless-via-naive', 'ssh-via-workstation', 'vless-via-workstation')}
     routes = [o for o in outbounds if o['tag'] in managed]
+    if args.tag is not None:
+        routes = [o for o in routes if o['tag'] == args.tag]
     if not routes:
         parser.error('No node connections to check')
     results = [check(outbounds, o['tag'], args.expected_ip, args.udp) for o in routes]

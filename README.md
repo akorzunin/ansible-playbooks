@@ -31,17 +31,17 @@ systemd reloads from revoking access without restarting the Docker daemon.
 
 ## Workstation proxy
 
-[sing-box with `dyn2-vless`](playbooks/sing-box/README.md) serves existing clients
+[sing-box with relayed `dyn1-vless`](playbooks/sing-box/README.md) serves existing clients
 on port `20171` and provides `http://proxy:20171` on the `outbound-proxy` network.
 
 ## Budget VPN experiment
 
 See [the Cherry Servers/OpenTofu trial guide](infra/cherry-vpn/README.md) for
 credential setup, price guardrails, a disposable SSH proxy and regional probes.
-[dyn1](node/dyn1/README.md) is a dedicated Amsterdam VPN exit with floating
-IPv4 ingress. It remains unpublished pending direct workstation connectivity.
-[dyn2](node/dyn2/README.md) hosts DWMan test. Published profiles and the
-workstation proxy both use `dyn2-vless` by default, configured independently.
+[dyn1](node/dyn1/README.md) is an Amsterdam VPN exit with floating IPv4 ingress.
+Before deleting [dyn2](node/dyn2/README.md), follow the [DWMan migration and
+retirement runbook](infra/cherry-vpn/LIFECYCLE.md#move-dwman-test-and-retire-dyn2).
+Published client profiles and the workstation proxy are configured independently.
 GE2 is blocked: its host monitoring and VPN probes are retired, and
 all GE2 routes plus `aurora-vless` are removed from generated profiles.
 Private URLs/tokens are unchanged; refresh enrolled clients. The reusable

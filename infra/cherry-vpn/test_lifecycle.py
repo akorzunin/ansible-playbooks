@@ -172,8 +172,26 @@ class LifecycleOrderingTests(unittest.TestCase):
         self.assertIn('--remove', plays[2]['tasks'][1]['ansible.builtin.command']['argv'])
         self.assertTrue(plays[3]['ansible.builtin.import_playbook'].endswith('/sing-box-configs/deploy.yaml'))
         self.assertEqual(plays[4]['tasks'][0]['ansible.builtin.import_tasks'], 'tasks/check-exit.yaml')
-        self.assertTrue(plays[5]['ansible.builtin.import_playbook'].endswith('/ws-logs/deploy.yml'))
-        self.assertEqual(plays[6]['tasks'][0]['ansible.builtin.import_tasks'], 'tasks/lifecycle-apply.yaml')
+        self.assertEqual(plays[4]['tasks'][0]['vars']['dyn_check_tag'], '{{ dyn_fallback }}')
+        self.assertTrue(plays[5]['ansible.builtin.import_playbook'].endswith('/vpn-monitor/deploy.yml'))
+        self.assertTrue(plays[6]['ansible.builtin.import_playbook'].endswith('/ws-logs/deploy.yml'))
+        self.assertEqual(plays[6]['when'], 'not ' + plays[5]['when'])
+        proxy, metrics, verified = plays[7]['tasks']
+        self.assertEqual(plays[7]['hosts'], 'monitoring_servers')
+        self.assertEqual(proxy['environment']['https_proxy'], 'http://127.0.0.1:20171')
+        self.assertEqual(proxy['environment']['no_proxy'], '')
+        self.assertTrue(proxy['ansible.builtin.uri']['validate_certs'])
+        self.assertEqual(proxy['ansible.builtin.uri']['follow_redirects'], 'none')
+        self.assertIn({'url': 'https://api.telegram.org/', 'status': 302, 'check_egress': False}, proxy['loop'])
+        self.assertIn({'url': 'https://www.cloudflare.com/cdn-cgi/trace', 'status': 200, 'check_egress': True}, proxy['loop'])
+        self.assertIn("('ip=' ~ hostvars[dyn_fallback_node].ansible_host) in ", proxy['until'])
+        query = metrics['vars']['dyn_retired_query']
+        self.assertIn('node="{{ dyn_name }}"', query)
+        self.assertIn('job="vpn-monitor",server="{{ dyn_name }}"', query)
+        self.assertEqual(verified['ansible.builtin.set_fact']['dyn_workstation_verified'], '{{ dyn_name }}')
+        self.assertIn('hostvars.remote_workstation.dyn_workstation_verified',
+                      plays[8]['tasks'][0]['ansible.builtin.assert']['that'])
+        self.assertEqual(plays[8]['tasks'][1]['ansible.builtin.import_tasks'], 'tasks/lifecycle-apply.yaml')
         apply = yaml.safe_load((PROJECT / 'tasks/lifecycle-apply.yaml').read_text())[0]
         self.assertIn('backup-state', apply['always'][0]['ansible.builtin.command']['argv'])
 

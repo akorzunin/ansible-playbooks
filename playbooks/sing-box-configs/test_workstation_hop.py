@@ -18,25 +18,29 @@ class WorkstationHopTests(unittest.TestCase):
         play = yaml.safe_load((generate.ROOT / 'workstation-vless.yaml').read_text())[0]
         env = NativeEnvironment()
         env.tests['match'] = lambda value, pattern: re.match(pattern, value)
+        env.filters['combine'] = lambda defaults, overrides: defaults | overrides
+        effective = env.from_string(play['vars']['relay_effective_carriers'])
         select = env.from_string(play['vars']['relay_destinations'])
         renderer = Environment(undefined=StrictUndefined)
         renderer.filters.update(to_nice_json=json.dumps)
         template = renderer.from_string((generate.ROOT / 'templates/workstation-vless.json.j2').read_text())
         relay = {'uuid': 'fixture', 'flow': 'xtls-rprx-vision',
                  'tls': {'server_name': 'relay.akorz.duckdns.org', 'reality': {'short_id': 'abcd'}}}
-        ignored = [{'tag': 'dyn1-ssh', 'type': 'ssh'}, {'tag': 'ge2-vless', 'type': 'vless'},
+        ignored = [{'tag': 'dyn3-ssh', 'type': 'ssh'}, {'tag': 'ge2-vless', 'type': 'vless'},
                    {'tag': 'workstation-vless-hop', 'type': 'vless'},
                    {'tag': 'dyn2-vless', 'type': 'vless', 'detour': 'other'}]
 
-        def render(exits, carriers=None):
+        def render(exits, carriers=None, pin='192.0.2.10 ssh-ed25519 host-pin comment'):
             outbounds = ignored + exits
             return json.loads(template.render(relay=relay, workstation_reality_private_key='fixture',
-                              relay_outbounds=outbounds, relay_carriers=carriers or {},
+                              relay_outbounds=outbounds, playbook_dir='/playbooks/sing-box-configs',
+                              lookup=lambda plugin, path: pin, hostvars={'dyn1': {'ansible_host': '192.0.2.10'}},
+                              relay_effective_carriers=effective.render(relay_carriers=carriers or {}),
                               relay_destinations=select.render(relay_outbounds=outbounds)))
 
         for address in ('192.0.2.1', '192.0.2.2', None):
             exits = [{'tag': 'dyn1-vless', 'type': 'vless', 'server': address}] if address else []
-            config = render(exits)
+            config = render(exits, {'dyn1': 'direct'})
             inbound, = config['inbounds']
             self.assertEqual((inbound['listen'], inbound['listen_port']), ('127.0.0.1', 8443))
             self.assertEqual(inbound['tls']['reality']['handshake'], {'server': '127.0.0.1', 'server_port': 9443})
@@ -48,8 +52,9 @@ class WorkstationHopTests(unittest.TestCase):
                    'tls': {'enabled': True, 'server_name': 'vpn.example.org'}, 'username': 'test', 'password': 'fixture'}
         exits = [{'tag': f'dyn{i}-vless', 'type': 'vless', 'server': f'192.0.2.{i}'} for i in (1, 2)]
         direct = {'type': 'direct', 'tag': 'exit'}
-        self.assertEqual(render(exits + [carrier])['outbounds'], [direct])
-        config = render(exits + [carrier], {'dyn1': 'naive'})
+        with self.assertRaises(UndefinedError):
+            render(exits + [carrier])
+        config = render(exits + [carrier], {'dyn1': 'naive', 'dyn2': 'direct'})
         self.assertEqual(config['outbounds'], [direct, {**carrier, 'server': '192.0.2.1'}])
         self.assertEqual(config['route']['rules'], [
             {'network': 'tcp', 'port': 8443, 'ip_cidr': ['192.0.2.1/32'], 'action': 'route', 'outbound': 'dyn1-naive'},
@@ -58,16 +63,29 @@ class WorkstationHopTests(unittest.TestCase):
         ])
         ssh = {'tag': 'dyn2-ssh', 'type': 'ssh', 'server': '192.0.2.2', 'server_port': 2222,
                'host_key': ['pin'], 'private_key': 'fixture', 'user': 'vpnprobe'}
-        both = render(exits + [carrier, ssh], {'dyn1': 'naive', 'dyn2': 'ssh'})
+        first = {**ssh, 'tag': 'dyn1-ssh', 'server': '192.0.2.1'}
+        default = render(exits + [first, ssh])
+        primary = dict(first, server='192.0.2.10', server_port=22, host_key=['ssh-ed25519 host-pin'])
+        self.assertEqual(default['outbounds'], [direct, primary, ssh])
+        self.assertEqual(default['route']['rules'][0]['ip_cidr'], ['192.0.2.1/32'])
+        self.assertEqual([rule['outbound'] for rule in default['route']['rules'][:-1]], ['dyn1-ssh', 'dyn2-ssh'])
+        self.assertEqual(render(exits + [first], {'dyn2': 'direct'})['outbounds'], [direct, primary])
+        self.assertEqual(render(exits + [first, ssh], {'dyn1': 'ssh'})['outbounds'], [direct, first, ssh])
+        for pin in ('', '192.0.2.11 ssh-ed25519 stale', '192.0.2.10 ssh-rsa wrong', '192.0.2.10 ssh-ed25519'):
+            with self.subTest(pin=pin), self.assertRaises(UndefinedError):
+                render(exits + [first, ssh], pin=pin)
+        with self.assertRaises(UndefinedError):
+            render(exits + [dict(first, user='vpnadmin'), ssh])
+        both = render(exits + [carrier, ssh], {'dyn1': 'naive'})
         self.assertEqual(both['outbounds'], [*config['outbounds'], ssh])
         self.assertEqual(both['route']['rules'][1]['outbound'], 'dyn2-ssh')
         self.assertEqual(render([], {'dyn1': 'ssh'})['route']['rules'], [{'action': 'reject'}])
         for extra in ([], [{**carrier, 'detour': 'other'}], [{**carrier, 'server_port': 80}],
                       [{**carrier, 'tls': {**carrier['tls'], 'insecure': True}}]):
             with self.assertRaises(UndefinedError):
-                render(exits + extra, {'dyn1': 'naive'})
+                render(exits + extra, {'dyn1': 'naive', 'dyn2': 'direct'})
         with self.assertRaises(UndefinedError):
-            render(exits + [{**ssh, 'host_key': []}], {'dyn2': 'ssh'})
+            render(exits + [first, {**ssh, 'host_key': []}])
 
     def test_no_ssh_exits_denies_forwarding_and_removes_key(self):
         play = yaml.safe_load((Path(__file__).with_name("workstation-hop.yaml")).read_text())[0]

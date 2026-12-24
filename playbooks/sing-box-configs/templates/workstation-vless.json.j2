@@ -3,8 +3,9 @@
 {% for destination in relay_destinations %}
 {% set node = destination.tag.split('-')[0] %}
 {% set via = 'exit' %}
-{% if node in relay_carriers %}
-{% set kind = relay_carriers[node] %}
+{% set transport = relay_effective_carriers.get(node, 'ssh') %}
+{% if transport != 'direct' %}
+{% set kind = 'ssh' if transport == 'primary-ssh' else transport %}
 {% set via = node ~ '-' ~ kind %}
 {% set candidates = relay_outbounds | selectattr('tag', 'equalto', via) | selectattr('type', 'equalto', kind)
     | rejectattr('detour', 'defined') %}
@@ -14,8 +15,17 @@
 {% set carrier = candidates | selectattr('server_port', 'equalto', 443) | selectattr('tls.enabled')
     | selectattr('tls.server_name') | selectattr('tls.insecure', 'undefined') | first %}
 {% endif %}
-{# Pin the carrier to the same ingress IP while retaining its host key or TLS name. #}
+{% if transport == 'primary-ssh' %}
+{# Bootstrap authorizes the same forwarding key on the host, whose pin differs from the container's. #}
+{% set primary = hostvars[node].ansible_host %}
+{% set pin = lookup('ansible.builtin.file', playbook_dir ~ '/../../infra/cherry-vpn/nodes/' ~ node ~ '/private/known_hosts').split() %}
+{% if carrier.user != 'vpnprobe' or primary not in pin[0].split(',') or pin[1] != 'ssh-ed25519' or not pin[2] %}
+{{ undef(hint='Expected the forwarding-only account and the applied primary SSH host pin for ' ~ node) }}
+{% endif %}
+{% set _ = outbounds.append(dict(carrier, server=primary, server_port=22, host_key=[pin[1:3] | join(' ')])) %}
+{% else %}
 {% set _ = outbounds.append(dict(carrier, server=destination.server)) %}
+{% endif %}
 {% endif %}
 {% set _ = rules.append({
     'network': 'tcp', 'port': 8443, 'ip_cidr': [destination.server ~ '/32'],

@@ -7,16 +7,30 @@
   any_errors_fatal: true
   vars_files: [vars.yaml]
   tasks:
+    - name: Require an explicit target and surviving exit
+      ansible.builtin.assert:
+        that:
+          - dyn_node is defined and dyn_node == dyn_name
+          - dyn_fallback_node | default('') in hostvars
+          - dyn_fallback_node != dyn_name
+          - dyn_fallback | default('') is match('^' ~ (dyn_fallback_node | regex_escape) ~ '-[a-z0-9-]+$')
+          - not dyn_check_report_only | default(false) | bool
+        fail_msg: Supply dyn_node, dyn_fallback (profile tag) and dyn_fallback_node (surviving inventory host).
+
     - name: Check the controller and existing encrypted state
       ansible.builtin.import_tasks: tasks/lifecycle-preflight.yaml
 
-    - name: Require an explicit surviving exit instead of assuming GE2 still exists
-      ansible.builtin.assert:
-        that:
-          - dyn_fallback | default('') | length > 0
-          - dyn_fallback_node | default('') in hostvars
-          - dyn_fallback_node != dyn_name
-        fail_msg: Supply dyn_fallback (profile tag) and dyn_fallback_node (surviving inventory host).
+    # Derived routes need the newly published relay configuration and are checked afterwards.
+    - name: Test a direct fallback before changing the Vault or published profiles
+      ansible.builtin.import_tasks: tasks/check-exit.yaml
+      vars:
+        dyn_check_node: "{{ dyn_fallback_node }}"
+        dyn_check_tag: "{{ dyn_fallback }}"
+        dyn_profile_source: >-
+          {{ lookup('ansible.builtin.file', playbook_dir ~ '/../../playbooks/sing-box-configs/secrets.vault.yaml') | from_yaml }}
+        dyn_check_content: >-
+          {{ dyn_profile_source.sing_box_secrets.extra_outbounds | selectattr('tag', 'equalto', dyn_fallback) | list | to_json }}
+      when: "'-via-' not in dyn_fallback"
 
 - name: Restore the existing keys needed to evaluate the infrastructure configuration
   ansible.builtin.import_playbook: restore-keys.yaml
@@ -60,10 +74,11 @@
   any_errors_fatal: true
   vars_files: [vars.yaml]
   tasks:
-    - name: Verify the surviving exits without reconfiguring them
+    - name: Verify the selected fallback rather than requiring every alternate transport
       ansible.builtin.import_tasks: tasks/check-exit.yaml
       vars:
         dyn_check_node: "{{ dyn_fallback_node }}"
+        dyn_check_tag: "{{ dyn_fallback }}"
         dyn_check_input: "{{ playbook_dir }}/../../playbooks/sing-box-configs/private/linux.json"
 
     - name: Remove only lifecycle-managed blocks for the selected dynamic node
@@ -88,8 +103,69 @@
           (['cherry_vpn_test', 'cherry_vpn_test_admin'] if dyn_name == 'dyn1' else [])) | length == 0
         fail_msg: Remove unmanaged monitoring records for the selected node, then rerun destroy.yaml.
 
-- name: Redeploy monitoring without the retired node
+# The VPN monitor deployment also provisions ws-logs, including its Grafana rules.
+- name: Refresh VPN probes from the surviving Vault routes and redeploy monitoring
+  ansible.builtin.import_playbook: ../../playbooks/vpn-monitor/deploy.yml
+  when: monitoring_vpn_monitor_enabled | default(false) | bool
+
+- name: Redeploy host monitoring alone when VPN probing is disabled
   ansible.builtin.import_playbook: ../../playbooks/ws-logs/deploy.yml
+  when: not monitoring_vpn_monitor_enabled | default(false) | bool
+
+- name: Verify the workstation proxy and Grafana datasource before deleting the VM
+  hosts: monitoring_servers
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  vars_files: [vars.yaml]
+  tasks:
+    # Standalone route probes do not exercise the proxy used by workstation apps and Telegraf.
+    - name: Require the live workstation proxy to use the fallback exit and reach Telegram
+      ansible.builtin.uri:
+        url: "{{ item.url }}"
+        status_code: "{{ [item.status] }}"
+        return_content: "{{ item.check_egress }}"
+        follow_redirects: none
+        validate_certs: true
+        use_proxy: true
+        timeout: 20
+      environment:
+        http_proxy: http://127.0.0.1:20171
+        https_proxy: http://127.0.0.1:20171
+        HTTP_PROXY: http://127.0.0.1:20171
+        HTTPS_PROXY: http://127.0.0.1:20171
+        no_proxy: ""
+        NO_PROXY: ""
+      loop:
+        - {url: 'https://www.cloudflare.com/cdn-cgi/trace', status: 200, check_egress: true}
+        - {url: 'https://api.telegram.org/', status: 302, check_egress: false}
+      loop_control:
+        label: "{{ item.url }}"
+      register: dyn_proxy_probe
+      until: >-
+        dyn_proxy_probe is succeeded and (not item.check_egress or
+        ('ip=' ~ hostvars[dyn_fallback_node].ansible_host) in (dyn_proxy_probe.content | default('')).splitlines())
+      retries: 2
+      delay: 3
+
+    # Prometheus may retain the last samples for its five-minute lookback after a restart.
+    - name: Wait for host alert inputs and VPN metrics to disappear
+      vars:
+        dyn_retired_query: >-
+          {node="{{ dyn_name }}"} or {job="vpn-monitor",server="{{ dyn_name }}"}
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:9090/api/v1/query?query={{ dyn_retired_query | urlencode }}"
+        use_proxy: false
+      register: dyn_retired_metrics
+      until: >-
+        dyn_retired_metrics.status == 200 and dyn_retired_metrics.json.status == 'success' and
+        dyn_retired_metrics.json.data.result | length == 0
+      retries: 36
+      delay: 10
+
+    - name: Record successful workstation proxy and monitoring verification
+      ansible.builtin.set_fact:
+        dyn_workstation_verified: "{{ dyn_name }}"
 
 - name: Destroy the approved resources and clear only selected node DNS and connection files
   hosts: localhost
@@ -99,6 +175,10 @@
   any_errors_fatal: true
   vars_files: [vars.yaml]
   tasks:
+    - name: Refuse deletion if workstation verification was skipped or unreachable
+      ansible.builtin.assert:
+        that: hostvars.remote_workstation.dyn_workstation_verified | default('') == dyn_name
+
     - name: Apply and back up the approved destroy state
       ansible.builtin.import_tasks: tasks/lifecycle-apply.yaml
 
@@ -138,7 +218,7 @@
       ansible.builtin.file:
         path: "{{ dyn_private }}/{{ item }}"
         state: absent
-      loop: [inventory.yaml, known_hosts]
+      loop: [inventory.yaml, known_hosts, "{{ dyn_name }}-outbounds.json", "{{ dyn_name }}-test.json"]
 
     - name: Explain provider-side and client checks that still require supervision
       ansible.builtin.debug:

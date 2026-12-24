@@ -7,9 +7,8 @@ published choices are `dynN-ssh`, `dynN-naive`, `dynN-vless`, plus chained SSH
 and VLESS when the corresponding workstation hops exist. Neither Hysteria nor VLESS-over-Naïve is part of
 the dynamic setup.
 
-[dyn1](../../node/dyn1/README.md) is a dedicated Amsterdam VPN exit.
-[dyn2](../../node/dyn2/README.md) remains the default and hosts DWMan test.
-Migrate the application and verify a surviving exit before retiring dyn2.
+[dyn1](../../node/dyn1/README.md) is an Amsterdam VPN exit and now hosts DWMan test.
+Application migrations and their verification are separate from VPN retirement.
 Do not restart an agent's transport while that agent is using it.
 
 ## Prerequisites
@@ -301,6 +300,49 @@ After confirming the new profiles, deploy them separately using their new
 `dyn1-vless` default. Do not switch the running agent's connection mid-session.
 Old client configs, ignored exports and offline clients may retain legacy names.
 
+## Move DWMan test and retire dyn2
+
+Run from the infrastructure repo root with a single controller. Only the DWMan
+migration needs authenticated `gh` access to `akorzunin/dwman`. If **this controller lacks
+dyn2 state**, wait for the latest Dropbox sync, then restore it and the SSH key:
+
+```sh
+mkdir -p -m 700 infra/cherry-vpn/nodes/dyn2 &&
+bash infra/cherry-vpn/tofu.sh --node dyn2 restore-state &&
+ansible-playbook --vault-password-file .ansible_pass \
+  infra/cherry-vpn/restore-keys.yaml -e dyn_node=dyn2
+```
+
+The [DWMan move](../../../dwman/deploy/README.md) was completed separately on its
+`test` branch. For reference only, **do not repeat a completed migration**:
+
+```sh
+(cd ../dwman/deploy && ansible-playbook -i ../../ansible-playbooks/hosts \
+  --vault-password-file ../../ansible-playbooks/.ansible_pass move-test.yml \
+  -e migration_source=dyn2 -e migration_destination=dyn1 -e migration_confirm=dyn2:dyn1:test)
+```
+
+Verify the migrated app before typing `verified dyn1`. If interrupted, follow
+DWMan's recovery steps; **do not restart the old writer or rerun staging**.
+Keep the verified snapshot off the source VM and check the new GitHub test
+handoff before destroying dyn2. Switch the workstation's shared proxy to dyn1
+and verify Telegram through it before starting retirement. The controller's
+direct `dyn1-vless` check is separate; the workstation uses a relay that
+defaults to SSH for every exit:
+
+```sh
+ansible-playbook -i hosts --vault-password-file .ansible_pass \
+  infra/cherry-vpn/destroy.yaml -e dyn_node=dyn2 \
+  -e dyn_fallback_node=dyn1 -e dyn_fallback=dyn1-vless \
+  -e dyn_check_from_workstation=false
+```
+
+Check the saved OpenTofu plan and type `destroy dyn2` only if it lists the
+expected resources. `destroy.yaml` does not check GitHub, application DNS or
+application health; those checks belong to the separate migration playbook.
+Refresh subscribed clients; review and commit the updated encrypted profile
+Vault so later deployments do not republish the retired routes.
+
 ## Retire one node
 
 Specify a known surviving profile tag and its inventory hostname; there is no
@@ -320,9 +362,16 @@ resources remain in that backend, clears only `akorz-dyn3` DNS, and deletes stal
 inventory/SSH pins. Keys, Vaults, encrypted plans and state backups are retained.
 It refuses to publish an empty/broken selector or proceed without a surviving
 exit. Deleting the final exit requires a separately designed client shutdown.
-If the standalone [VPN monitor](../../playbooks/vpn-monitor/README.md) was
-probing the retired node, refresh its configuration from the updated Vault too.
-Redeploying `ws-logs` alone only changes the host scrape targets.
+When enabled, the [VPN monitor](../../playbooks/vpn-monitor/README.md) is rebuilt
+from the surviving Vault routes (requires its sibling checkout and build tools).
+Before deletion, the play checks the live workstation proxy on port `20171`:
+Cloudflare must report the selected fallback node's egress IP and Telegram must
+return HTTP 302 without following the redirect. Profile publication does not
+switch this proxy. If the check fails, repair or redeploy the proxy and verify
+it before retrying; a green controller probe is not a substitute. The play also
+waits for both `node` host series and `server` VPN series to disappear from
+instant Prometheus queries. Shared Grafana rules stay in place for other hosts.
+Historical samples age out under the 10-day retention.
 
 ## Failure recovery
 

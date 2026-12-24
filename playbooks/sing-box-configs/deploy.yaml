@@ -242,6 +242,7 @@
       failed_when: >-
         public_profile.status != 200 or
         public_profile.json.route.final != 'proxy' or
+        public_profile.json != (lookup('ansible.builtin.file', playbook_dir ~ '/private/' ~ item ~ '.json') | from_json) or
         public_profile.cache_control != 'no-store'
 
     - name: Verify private desktop setup links

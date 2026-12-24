@@ -45,10 +45,9 @@ supplied Windows profile, so VLESS connectivity (and consequently UDP) needs
 separate investigation; hosting/config distribution itself is working. Those
 observations refer to the earlier nt1-only trial, not the new Cherry VLESS endpoint.
 
-**Current publication:** the new [dyn1](../../node/dyn1/README.md) is not published
-pending direct workstation checks. All platforms offer dyn2 SSH, Naïve and VLESS,
-plus SSH and VLESS via the workstation. The workstation proxy uses `dyn2-vless`
-independently of publication. GE2 routes, monitoring and probes remain retired.
+**Current publication:** [dyn1](../../node/dyn1/README.md) provides SSH, Naïve
+and VLESS, plus SSH and VLESS via the workstation. The workstation proxy uses
+relayed `dyn1-vless` independently of publication. Dyn2 and GE2 are retired.
 Do not redeploy GE2 with profile registration enabled: the reusable
 [`vpn_node` deployment](../../roles/vpn_node/README.md) would register it again.
 
@@ -85,7 +84,7 @@ outbound files are needed, and a fresh controller never generates replacement to
 
 - Manual selection only through `proxy`; Auto/URLTest is removed because successful
   probes did not reliably predict usable connections on mobile networks.
-- All platforms default to `dyn2-vless`.
+- All platforms default to `dyn1-vless`.
 - `workstation-hop` and `workstation-vless-hop` are internal transports, not
   selectable exits. Select `dynN-ssh-via-workstation` or `dynN-vless-via-workstation`
   to use the corresponding [workstation hop](#workstation-hops).
@@ -246,25 +245,28 @@ ingress, republish and refresh clients; check the full chain with `check.py --ud
 using the node's egress IP, which may differ from its ingress. A valid TLS
 certificate on the workstation alone does not prove exit connectivity.
 
-**Alternative WS → exit transport.** The relay normally connects directly to
-TCP/8443. If that path stalls, the workstation can instead carry the same inner
-VLESS session through the exit's pinned SSH tunnel (TCP/2222) or Naïve proxy
-(TCP/443). This affects only `dynN-vless-via-workstation`, not the direct routes,
-SSH hop, client profile or workstation's own proxy. UDP still travels inside
-VLESS; loss on the shared TCP connection can stall multiple streams.
+**Workstation → exit transport.** The relay uses pinned SSH for
+`dynN-vless-via-workstation` and the workstation proxy. Dyn1 defaults to
+`primary-ssh` because new workstation connections to its floating IP stall.
+It uses the forwarding-only `vpnprobe` key on the primary address (TCP/22),
+not an administrator key. The controller needs the applied host pin in
+`infra/cherry-vpn/nodes/dyn1/private/known_hosts` matching `dyn1` in `hosts`.
+Other nodes default to `ssh` (the floating ingress container on TCP/2222).
+Direct client routes are unchanged. UDP still travels inside VLESS.
 
 From the repo root, with the current published `private/linux.json`, run:
 
 ```sh
 ansible-playbook -i hosts --vault-password-file .ansible_pass \
-  playbooks/sing-box-configs/workstation-vless.yaml -e '{"relay_carriers":{"dyn1":"ssh"}}'
+  playbooks/sing-box-configs/workstation-vless.yaml
 ```
 
-This recreates the relay and briefly interrupts existing VLESS hops. Use `naive`
-instead of `ssh` to test Naïve. Omit the override to restore direct forwarding.
-Pass the same override during publication to retain it. The relay still accepts
-only the published exit IPs on TCP/8443. It dials the selected carrier on the
-same IP, retaining the SSH host key or TLS name. No automatic fallback occurs.
+Changing the configuration recreates the relay and briefly interrupts VLESS hops.
+Use `-e '{"relay_carriers":{"dyn1":"ssh"}}'` to revert dyn1 to the container,
+`direct` for TCP/8443, or `naive` for Naïve on TCP/443. Overrides apply only
+to the named exits and must be repeated during publication. Missing SSH pins
+fail deployment rather than falling back to a direct connection. Even with
+`primary-ssh`, the relay accepts only published exit IPs on TCP/8443.
 Verify repeated HTTPS transfers, expected exit IP and STUN from a client; the
 playbook's TLS check alone only verifies the workstation listener.
 

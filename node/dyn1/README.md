@@ -2,9 +2,17 @@
 
 Recreated on 2026-12-21 as a dedicated VPN exit on the B2 1 TB plan.
 `akorz-dyn1.duckdns.org` uses the floating IPv4; management and outbound
-traffic use the primary address. [dyn2](../dyn2/README.md) remains the default.
+traffic use the primary address. Dyn1 is the published default after dyn2's retirement.
 
-**Not published:** After the 2026-12-21 rotation, workstation DNS matched the
+**Workstation recovery (2026-12-24):** Direct workstation connections to the
+floating IP stalled after the relay was recreated. The [workstation relay](../../playbooks/sing-box-configs/README.md#workstation-hops)
+now carries VLESS through `vpnprobe` on the primary address, pinned to the host's
+SSH key instead of the container's. HTTPS, Telegram and VLESS UDP checks passed.
+Standalone VPN probes still test the direct routes, not this relay.
+
+## Earlier ingress tests
+
+After the 2026-12-21 rotation, workstation DNS matched the
 floating IP, ping worked and TCP connections opened on 2222, 443 and 8443.
 HTTPS through SSH, Naïve and VLESS still failed from the workstation, so the
 playbook stopped before registration.

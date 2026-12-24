@@ -1,16 +1,12 @@
 ---
 - name: Test authenticated exits and VLESS UDP from the controller
   ansible.builtin.command:
-    argv:
-      - python3
-      - "{{ playbook_dir }}/../../roles/vpn_node/files/check.py"
-      - --input
-      - "{{ dyn_check_input }}"
-      - --node
-      - "{{ dyn_check_node }}"
-      - --expected-ip
-      - "{{ hostvars[dyn_check_node].ansible_host }}"
-      - --udp
+    argv: >-
+      {{ ['python3', playbook_dir ~ '/../../roles/vpn_node/files/check.py', '--input', dyn_check_input | default('-'),
+          '--node', dyn_check_node, '--expected-ip', hostvars[dyn_check_node].ansible_host, '--udp'] +
+         (['--tag', dyn_check_tag] if dyn_check_tag is defined else []) }}
+    stdin: "{{ dyn_check_content | default(omit) }}"
+  no_log: "{{ dyn_check_content is defined }}"
   changed_when: false
   when: not dyn_check_from_workstation | bool
 
@@ -47,6 +43,7 @@
           {{ playbook_dir | quote }}/../../roles/vpn_node/files/check.py
           --input {{ dyn_probe_dir.path | quote }}/input.json --node {{ dyn_check_node | quote }}
           --expected-ip {{ hostvars[dyn_check_node].ansible_host | quote }} --udp
+          {{ '--tag ' ~ (dyn_check_tag | quote) if dyn_check_tag is defined else '' }}
           {{ '--any-direct' if dyn_check_any_direct | default(false) | bool else '' }}
           {{ '--report-only' if dyn_check_report_only | default(false) | bool else '' }}
         executable: /usr/bin/python3

@@ -8,8 +8,8 @@ The directory and API token keep their provider names deliberately.
 
 See **[LIFECYCLE.md](LIFECYCLE.md)** for creation, deletion, migration and
 [optional floating IPv4 ingress](LIFECYCLE.md#optional-floating-vpn-ingress).
-[dyn1](../../node/dyn1/README.md) is a dedicated VPN exit in Amsterdam.
-[dyn2](../../node/dyn2/README.md) remains the default and hosts DWMan test on its primary address.
+[dyn1](../../node/dyn1/README.md) is a VPN exit in Amsterdam. DWMan test has
+moved from [dyn2](../../node/dyn2/README.md) to dyn1's primary address.
 Historical measurements are in [VLESS-REVIEW.md](VLESS-REVIEW.md); they are not
 live account status or a guarantee of Discord voice connectivity.
 

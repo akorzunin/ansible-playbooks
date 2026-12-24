@@ -181,6 +181,19 @@ class ReusableTests(unittest.TestCase):
                 self.assertEqual([call.args[1] for call in probe.call_args_list], [o['tag'] for o in routes])
                 self.assertTrue(all(call.args[3] for call in probe.call_args_list))
 
+    def test_retirement_requires_the_exact_surviving_route(self):
+        routes = [{'type': 'vless', 'tag': tag} for tag in ('dyn1-vless', 'dyn2-vless')]
+        argv = ['check.py', '--input', '-', '--node', 'dyn1', '--expected-ip', '192.0.2.1', '--udp', '--tag']
+        with patch.object(checker.os, 'umask'), patch('sys.stdin') as source, patch.object(checker, 'check') as probe:
+            source.read.return_value = json.dumps(routes)
+            with patch('sys.argv', argv + ['dyn1-vless']):
+                probe.return_value = False
+                self.assertEqual(checker.main(), 1)
+                probe.assert_called_once_with(routes, 'dyn1-vless', '192.0.2.1', True)
+            with patch('sys.argv', argv + ['dyn2-vless']), patch('sys.stderr'), self.assertRaises(SystemExit):
+                checker.main()
+            self.assertEqual(probe.call_count, 1)
+
     def test_checker_derives_chain_without_mutating_export(self):
         original = [{'type': kind, 'tag': 'ge2-' + kind} for kind in ['ssh', 'naive', 'vless', 'hysteria2']]
         before = json.dumps(original)
