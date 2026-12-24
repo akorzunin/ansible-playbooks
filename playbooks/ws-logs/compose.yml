@@ -44,6 +44,8 @@ services:
     image: telegraf:1.40.2-alpine
     container_name: telegraf
     hostname: workstation
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     user: root
     # The image entrypoint drops to telegraf, losing access to the host Docker socket.
     entrypoint: ["telegraf"]

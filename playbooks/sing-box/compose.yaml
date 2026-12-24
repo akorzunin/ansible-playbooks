@@ -12,6 +12,8 @@ services:
     ports:
       - "20171:20171"
       - "20170:20170"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./config.json:/etc/sing-box/config.json:ro
     read_only: true

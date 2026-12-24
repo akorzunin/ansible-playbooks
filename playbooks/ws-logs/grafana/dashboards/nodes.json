@@ -4,7 +4,7 @@
   "description": "Node and container metrics for inventory-managed hosts with a shared node filter. Container CPU is measured in cores, not divided by CPUs on unrelated hosts.",
   "tags": ["monitoring", "ansible"],
   "schemaVersion": 39,
-  "version": 8,
+  "version": 9,
   "graphTooltip": 1,
   "editable": false,
   "timezone": "browser",
@@ -57,6 +57,18 @@
       "options": {"colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
     },
     {
+      "id": 14, "title": "Workstation → Telegram", "type": "stat",
+      "description": "Hourly HTTPS check through the shared notification proxy, independent of the node filter. STALE means no sample in 65 minutes. Does not test bot credentials or chat delivery.",
+      "datasource": {"type": "prometheus", "uid": "monitoring-prometheus"},
+      "gridPos": {"h": 5, "w": 4, "x": 12, "y": 0},
+      "targets": [{"refId": "A", "expr": "(max(last_over_time(workstation_telegram_result_code{job=\"telegraf\",node=\"workstation\"}[65m])) == bool 0) or vector(-1)", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {
+        "mappings": [{"type": "value", "options": {"-1": {"text": "STALE", "color": "orange"}, "0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}],
+        "thresholds": {"mode": "absolute", "steps": [{"color": "orange", "value": null}, {"color": "red", "value": 0}, {"color": "green", "value": 1}]}
+      }, "overrides": []},
+      "options": {"colorMode": "background", "graphMode": "none", "textMode": "value", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
       "id": 2, "title": "CPU utilization", "type": "timeseries",
       "datasource": {"type": "prometheus", "uid": "monitoring-prometheus"},
       "gridPos": {"h": 8, "w": 12, "x": 0, "y": 5},
@@ -96,7 +108,7 @@
       "id": 6, "title": "CPU count", "type": "stat",
       "description": "Logical CPUs per node, including hardware threads.",
       "datasource": {"type": "prometheus", "uid": "monitoring-prometheus"},
-      "gridPos": {"h": 5, "w": 12, "x": 12, "y": 0},
+      "gridPos": {"h": 5, "w": 8, "x": 16, "y": 0},
       "targets": [{"refId": "A", "expr": "max by (node) (system_n_cpus{job=\"telegraf\", node=~\"$node\"}) or on (node) count by (node) (node_cpu_seconds_total{job=\"nodeexporter\", node=~\"$node\", mode=\"idle\"})", "instant": true, "range": false, "legendFormat": "{{node}}"}],
       "fieldConfig": {"defaults": {"unit": "short", "min": 0, "decimals": 0}, "overrides": []},
       "options": {"colorMode": "value", "graphMode": "none", "textMode": "value_and_name", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}

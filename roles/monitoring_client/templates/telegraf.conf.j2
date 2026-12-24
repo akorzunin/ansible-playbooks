@@ -1,6 +1,10 @@
 [agent]
   interval = "15s"
   flush_interval = "15s"
+{% if monitoring_telegram_probe | default(false) | bool %}
+  # Sample on startup instead of waiting up to an hour for the next clock boundary.
+  round_interval = false
+{% endif %}
   hostname = {{ monitoring_node | default(inventory_hostname) | to_json }}
 
 [[outputs.prometheus_client]]
@@ -16,6 +20,20 @@
 {% endif %}
   # Container IDs/status strings change often; keep numeric metrics and stable tags.
   string_as_label = false
+
+{% if monitoring_telegram_probe | default(false) | bool %}
+[[inputs.http_response]]
+  name_override = "workstation_telegram"
+  interval = "1h"
+  urls = ["https://api.telegram.org/"]
+  http_proxy = "http://host.docker.internal:20171"
+  response_timeout = "20s"
+  follow_redirects = false
+  response_status_code = 302
+  # Keep a single result series across timeouts, HTTP errors and recovery.
+  taginclude = ["host"]
+  fieldinclude = ["result_code"]
+{% endif %}
 
 [[inputs.cpu]]
   percpu = true

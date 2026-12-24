@@ -284,7 +284,10 @@ class MonitoringTests(unittest.TestCase):
             for panel in dashboard["panels"]:
                 self.assertEqual(panel["datasource"]["uid"], "monitoring-prometheus")
                 for query in panel["targets"]:
-                    self.assertIn(f'{selector}=~"${selector}"', query["expr"])
+                    if panel["title"] == "Workstation → Telegram":
+                        self.assertIn('node="workstation"', query["expr"])
+                    else:
+                        self.assertIn(f'{selector}=~"${selector}"', query["expr"])
                     self.assertNotIn("nodeexporter-", query["expr"])
                     self.assertNotIn("cadvisor-", query["expr"])
         self.assertEqual(uids, {"monitoring-nodes", "monitoring-nvidia", "vpn-monitor"})
@@ -350,13 +353,13 @@ class MonitoringTests(unittest.TestCase):
         self.assertTrue(availability["targets"][0]["instant"])
         self.assertFalse(availability["targets"][0]["range"])
         self.assertEqual(availability["gridPos"], {"h": 5, "w": 12, "x": 0, "y": 0})
-        self.assertEqual(panels["CPU count"]["gridPos"], {"h": 5, "w": 12, "x": 12, "y": 0})
+        self.assertEqual(panels["CPU count"]["gridPos"], {"h": 5, "w": 8, "x": 16, "y": 0})
         self.assertIn("CPU utilization", panels)
         self.assertIn("Memory utilization", panels)
         self.assertIn("Filesystem utilization", panels)
         self.assertIn('(disk_total{job="telegraf", node=~"$node"} > 0)', panels["Filesystem utilization"]["targets"][0]["expr"])
         self.assertIn("Network traffic", panels)
-        self.assertEqual(len(dashboard["panels"]), 12)
+        self.assertEqual(len(dashboard["panels"]), 13)
         self.assertNotIn("Disk usage (used bytes)", panels)
         disk = panels["Available disk space"]
         self.assertEqual(disk["fieldConfig"]["defaults"]["unit"], "bytes")
@@ -557,6 +560,19 @@ class MonitoringTests(unittest.TestCase):
                     "exp_samples": [{"labels": "{}", "value": expected}],
                 }],
             })
+        probe = next(rule for rule in group["rules"] if rule["uid"] == "monitoring-telegram-proxy")
+        tests.append({
+            "name": "hourly probe holds the latest result, recovers and expires",
+            "interval": "1m",
+            "input_series": [{
+                "series": 'workstation_telegram_result_code{job="telegraf",node="workstation"}',
+                "values": "0 stale " + "_ " * 58 + "3 stale " + "_ " * 58 + "0 stale",
+            }],
+            "promql_expr_test": [{
+                "expr": probe["data"][0]["model"]["expr"], "eval_time": time,
+                "exp_samples": [{"labels": "{}", "value": expected}],
+            } for time, expected in [("59m", 1), ("61m", 0), ("119m", 0), ("121m", 1), ("186m", -1)]],
+        })
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "tests.yml"
             path.write_text(yaml.safe_dump({"evaluation_interval": "1m", "tests": tests}))
@@ -588,7 +604,24 @@ class MonitoringTests(unittest.TestCase):
         ):
             self.assertIn(setting, rendered)
 
-    def test_only_delivery_failure_warnings_route_to_email(self):
+    def test_hourly_probe_uses_notification_proxy_only_on_workstation(self):
+        play = yaml.safe_load((STACK / "deploy.yml").read_text())[0]
+        template = self.environment.from_string((ROOT / "roles/monitoring_client/templates/telegraf.conf.j2").read_text())
+        self.assertNotIn("http_response", tomllib.loads(template.render(inventory_hostname="remote_pi"))["inputs"])
+        config = tomllib.loads(template.render(inventory_hostname="remote_workstation", **play["vars"]))
+        self.assertFalse(config["agent"]["round_interval"])
+        probe, = config["inputs"]["http_response"]
+        self.assertEqual(probe["interval"], "1h")
+        self.assertEqual(probe["http_proxy"], "http://host.docker.internal:20171")
+        self.assertEqual(probe["urls"], ["https://api.telegram.org/"])
+        self.assertFalse(probe["follow_redirects"])
+        self.assertEqual(probe["response_status_code"], 302)
+        self.assertEqual(probe["taginclude"], ["host"])
+        self.assertEqual(probe["fieldinclude"], ["result_code"])
+        service = yaml.safe_load((STACK / "compose.yml").read_text())["services"]["telegraf"]
+        self.assertIn("host.docker.internal:host-gateway", service["extra_hosts"])
+
+    def test_only_telegram_delivery_and_connectivity_warnings_route_to_email(self):
         template = self.environment.from_string(
             (STACK / "grafana/provisioning/alerting/contact-points.yml.j2").read_text())
         contacts = yaml.safe_load(template.render(
@@ -608,7 +641,16 @@ class MonitoringTests(unittest.TestCase):
         groups = yaml.safe_load((STACK / "grafana/provisioning/alerting/rules.yml").read_text())["groups"]
         email_rules = [rule for group in groups for rule in group["rules"]
                       if rule["labels"].get("notification_channel") == "email"]
-        rule, = email_rules
+        rule, probe = email_rules
+        self.assertEqual(probe["uid"], "monitoring-telegram-proxy")
+        query, condition = probe["data"]
+        self.assertEqual(condition["model"]["conditions"][0]["evaluator"], {"type": "lt", "params": [1]})
+        dashboard = json.loads((STACK / "grafana/dashboards/nodes.json").read_text())
+        panel = next(p for p in dashboard["panels"] if p["title"] == "Workstation → Telegram")
+        self.assertEqual(panel["targets"][0]["expr"], query["model"]["expr"])
+        self.assertIn('last_over_time(workstation_telegram_result_code{job="telegraf",node="workstation"}[65m])',
+                      query["model"]["expr"])
+        self.assertIn("or vector(-1)", query["model"]["expr"])
         self.assertEqual(rule["uid"], "monitoring-telegram-delivery-failed")
         self.assertEqual(rule["for"], "0s")
         self.assertIn('integration=~"telegram.*"', rule["data"][0]["model"]["expr"])

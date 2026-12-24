@@ -303,17 +303,25 @@ The query also handles Grafana omitting zero counters, so the first failed reque
 is not missed. Other alerts stay on Telegram; original alerts are not forwarded.
 The warning's NoData/Error alerts also follow its email route.
 
-This is passive failure monitoring, not a periodic Telegram probe: an idle broken
-VPN is only detected when Grafana attempts a notification. An expired failure
-window is not proof of recovery, so resolved emails are disabled. Missing Grafana
-scrapes can hide delivery failures; verify `up{job="grafana"} == 1`. A failed
+Independently, workstation Telegraf checks `https://api.telegram.org/` via
+`http://host.docker.internal:20171` at startup and once per hour. It verifies TLS
+and the expected 302 without following the redirect, using a token or sending a
+message. **Nodes & Containers → Workstation → Telegram** shows the last result
+regardless of the node filter. **Workstation Telegram connectivity failed** emails
+if DOWN or STALE (no result in 65 minutes) persists for two minutes. Grafana
+reads Prometheus each minute; these evaluations do not contact Telegram. A green
+probe does not verify the bot token, chat permissions or message delivery.
+
+An expired delivery failure window is not proof of recovery, so resolved emails
+are disabled. Missing Grafana scrapes can hide delivery failures; verify
+`up{job="grafana"} == 1`. A failed
 workstation, Prometheus, Grafana, internet connection, or SMTP service cannot be
 reported reliably by this same stack; that needs independent external monitoring.
 
 After deployment:
 
 1. In **Alerting → Contact points**, test **Monitoring Email** and check your inbox.
-2. Verify Prometheus's `grafana` target is UP.
+2. Verify Prometheus's `grafana` target and the **Workstation → Telegram** panel are UP.
 3. During a controlled Telegram proxy outage, trigger a real, temporary Grafana
    alert routed to Telegram. Contact-point UI tests may bypass pipeline counters,
    so they are not an end-to-end fallback test.

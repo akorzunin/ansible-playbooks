@@ -29,11 +29,12 @@ def vless():
     }
 
 
-def render(outbound):
+def render(outbound, carriers=()):
     env = jinja2.Environment(undefined=jinja2.StrictUndefined)
     env.filters["to_nice_json"] = lambda value: json.dumps(value, indent=4)
     return env.from_string((ROOT / "config.json.j2").read_text()).render(
-        sing_box_outbounds=[outbound], sing_box_outbound_tag=outbound["tag"]
+        sing_box_outbounds=[outbound], sing_box_outbound_tag=outbound["tag"],
+        sing_box_carriers=carriers,
     )
 
 
@@ -46,6 +47,22 @@ class ConfigurationTests(unittest.TestCase):
             "final": "dyn2-vless", "default_domain_resolver": "local"})
         self.assertNotIn("insecure", config["outbounds"][0]["tls"])
         self.assertNotIn("experimental", config)
+
+    def test_workstation_dyn1_reuses_local_relay_with_original_tls_and_no_fallback(self):
+        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        use_relay = env.compile_expression(PLAY["vars"]["sing_box_use_relay"].strip()[2:-2])
+        for host, tag, expected in [("remote_workstation", "dyn1-vless", True),
+                                    ("remote_workstation", "dyn2-vless", False),
+                                    ("other_host", "dyn1-vless", False)]:
+            self.assertEqual(use_relay(inventory_hostname=host, sing_box_outbound_tag=tag), expected)
+        exit_node = {**vless(), "tag": "dyn1-vless", "server_port": 8443}
+        relay = {**vless(), "tag": "workstation-vless-hop"}
+        relay["tls"]["server_name"] = "relay.akorz.duckdns.org"
+        config = json.loads(render(exit_node, [relay]))
+        self.assertEqual(config["route"]["final"], "dyn1-vless")
+        self.assertEqual(config["outbounds"], [dict(exit_node, detour=relay["tag"]),
+                                               dict(relay, server="host.docker.internal")])
+        self.assertIn("host.docker.internal:host-gateway", COMPOSE["services"]["sing-box"]["extra_hosts"])
 
     def test_alternative_direct_outbound_controls_final_route(self):
         outbound = {**vless(), "tag": "ge2-vless"}
@@ -80,7 +97,7 @@ class MigrationSafeguardTests(unittest.TestCase):
         hosts = env.from_string(PLAY["hosts"])
         self.assertEqual(hosts.render(), "remote_workstation")
         self.assertEqual(hosts.render(sing_box_hosts="other_host"), "other_host")
-        self.assertEqual(PLAY["vars"]["sing_box_outbound_tag"], "dyn2-vless")
+        self.assertEqual(PLAY["vars"]["sing_box_outbound_tag"], "dyn1-vless")
         credentials = PLAY["pre_tasks"][1]
         self.assertEqual(credentials["ansible.builtin.include_vars"]["file"],
                          "../sing-box-configs/secrets.vault.yaml")
@@ -99,10 +116,10 @@ class MigrationSafeguardTests(unittest.TestCase):
     def test_shared_vault_excludes_blocked_and_unrelated_routes(self):
         env = jinja2.Environment(undefined=jinja2.StrictUndefined)
         select = env.compile_expression(PLAY["vars"]["sing_box_outbounds"].strip()[2:-2])
-        outbound = vless()
         default = PLAY["vars"]["sing_box_outbound_tag"]
+        outbound = {**vless(), "tag": default}
         selected = select(sing_box_outbound_tag=default, sing_box_secrets={"extra_outbounds": [
-            {**outbound, "tag": "dyn1-vless"},
+            {**outbound, "tag": "dyn2-vless"},
             {**outbound, "tag": "ge2-vless"},
             {"type": "naive", "tag": "dyn2-naive"},
             outbound,

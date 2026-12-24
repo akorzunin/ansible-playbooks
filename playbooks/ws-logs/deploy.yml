@@ -7,6 +7,7 @@
     remote_install_path: "{{ ansible_facts.env.HOME }}/deploy/ws-logs"
     monitoring_replace_ui: false
     monitoring_workstation_smart: true
+    monitoring_telegram_probe: true
     monitoring_telegram_bot_token: "{{ MONITORING_TELEGRAM_BOT_TOKEN | default('') }}"
     monitoring_telegram_chat_id: "{{ MONITORING_TELEGRAM_CHAT_ID | default('') }}"
     monitoring_grafana_admin_user: "{{ MONITORING_GRAFANA_ADMIN_USER | default('') }}"

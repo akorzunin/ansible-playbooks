@@ -2,22 +2,29 @@
 
 Replaces V2RayA and its obsolete NT1 SSH tunnel with the pinned sing-box 1.14.4
 container, following the migration in `../aurora-devops/playbooks/sing-box/`.
-All proxy traffic uses the selected direct VLESS outbound, defaulting to
-**`dyn2-vless`**, with no other proxy or unproxied fallback.
-Redeploy after rotating dyn2's floating address: the proxy uses a snapshot of
-its outbound, not the published remote profiles.
+The default **`dyn1-vless`** exit on `remote_workstation` goes through the
+[workstation relay](../sing-box-configs/README.md#workstation-hops)
+via `host.docker.internal:443`. The relay currently carries dyn1 over SSH. This
+reuses its existing session when direct TCP/8443 and new SSH sessions stall.
+There is no direct fallback. A relay restart can lose the working SSH session;
+verify fresh connectivity before restarting or republishing it. Redeploy this
+proxy after ingress rotation: it uses a snapshot of the exit address.
 No TUN, host routing changes, panel, host networking or NET_ADMIN are needed.
 
 ## Credentials
 
-The playbook selects exactly one direct VLESS outbound tagged `dyn2-vless` from
+The playbook selects exactly one unchained VLESS exit tagged `dyn1-vless` from
 `sing_box_secrets.extra_outbounds` in
 `playbooks/sing-box-configs/secrets.vault.yaml`. UUID, server, TLS/Reality and flow
 settings are reused unchanged. No credentials need copying into `external_vars.yml`.
-Override the tag with `-e sing_box_outbound_tag=ge2-vless` to switch connections.
-Missing, duplicate, non-VLESS or chained (`detour`) outbounds are rejected before
-cutover. To rotate credentials, edit that Vault and redeploy; republish the remote
-profiles separately if those clients should receive the new credentials too.
+The workstation also needs `workstation-vless-hop` in the same Vault and a
+running relay permitting the selected exit on port 8443. Only the relay's dial
+address changes; its SNI and REALITY settings are preserved. Other hosts and
+other exit tags use direct VLESS by default. Set `-e sing_box_use_relay=false`
+to use direct dyn1 again. Missing, duplicate, non-VLESS or already chained
+(`detour`) outbounds are rejected before cutover. To rotate credentials, edit
+that Vault and redeploy; republish the remote profiles separately if those
+clients should receive the new credentials too.
 
 ## Deploy
 
